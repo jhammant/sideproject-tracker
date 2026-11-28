@@ -1,0 +1,139 @@
+{
+ "projects": {
+  "kettlewatch": {
+   "north_star": "Monthly revenue",
+   "north_star_target": 300,
+   "goals": [
+    {
+     "title": "\u00a3300 a month from the office plan",
+     "metric": "Monthly revenue",
+     "baseline": 96,
+     "target": 300
+    }
+   ],
+   "ideas": [
+    {
+     "title": "A team page that shows every kettle in the office",
+     "hypothesis": "Office managers buy what they can show to others.",
+     "change": "Add a shared team view to the office plan.",
+     "channel": "product",
+     "metric": "Paid offices",
+     "impact": 7,
+     "confidence": 5,
+     "ease": 6
+    }
+   ],
+   "tasks": [
+    {
+     "title": "Write the office plan's pricing page",
+     "kind": "growth",
+     "lane": "now",
+     "owner": "owner"
+    },
+    {
+     "title": "Add a sitemap and submit it to Search Console",
+     "kind": "growth",
+     "lane": "next",
+     "owner": "agent"
+    }
+   ]
+  },
+  "puddle-planner": {
+   "north_star": "Weekly visitors",
+   "north_star_target": 5000,
+   "goals": [
+    {
+     "title": "5,000 visitors a week by spring",
+     "metric": "Weekly visitors",
+     "baseline": 2100,
+     "target": 5000
+    }
+   ],
+   "ideas": [
+    {
+     "title": "One page per town",
+     "hypothesis": "People search for '<town> rain today'.",
+     "change": "Generate a page for each of the 50 largest towns.",
+     "channel": "seo",
+     "metric": "Search clicks",
+     "impact": 8,
+     "confidence": 6,
+     "ease": 5
+    }
+   ],
+   "tasks": [
+    {
+     "title": "Check the ad slot does not push the forecast below the fold",
+     "kind": "fix",
+     "lane": "now",
+     "owner": "agent"
+    }
+   ]
+  },
+  "invoice-otter": {
+   "north_star": "Monthly revenue",
+   "north_star_target": 400,
+   "goals": [
+    {
+     "title": "Ten lifetime sales a month",
+     "metric": "Sales",
+     "baseline": 4,
+     "target": 10
+    }
+   ],
+   "ideas": [
+    {
+     "title": "A free invoice template download",
+     "hypothesis": "A template ranks and leads to the paid tool.",
+     "change": "Publish three templates with a link to the maker.",
+     "channel": "seo",
+     "metric": "Sign-ups",
+     "impact": 6,
+     "confidence": 6,
+     "ease": 8
+    }
+   ],
+   "tasks": [
+    {
+     "title": "Decide whether to add a monthly plan",
+     "kind": "growth",
+     "lane": "next",
+     "owner": "owner"
+    }
+   ]
+  },
+  "tidepool-api": {
+   "north_star": "Paying customers",
+   "north_star_target": 20,
+   "tasks": [
+    {
+     "title": "List the API in two directories",
+     "kind": "growth",
+     "lane": "next",
+     "owner": "agent"
+    }
+   ]
+  },
+  "recipe-radar": {
+   "tasks": [
+    {
+     "title": "Build the photo upload and the first recipe list",
+     "kind": "build",
+     "lane": "now",
+     "owner": "owner"
+    }
+   ]
+  }
+ },
+ "portfolio": {
+  "tasks": [
+   {
+    "title": "Set the monthly revenue target on the Revenue page",
+    "detail": "Set a monthly GBP target on the Revenue page if you want to track progress.",
+    "kind": "ops",
+    "lane": "now",
+    "owner": "owner"
+   }
+  ]
+ }
+}

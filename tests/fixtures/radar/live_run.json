@@ -1,0 +1,12 @@
+{
+ "about": "Illustrative radar run with invented request counts and elapsed times.",
+ "sources": {
+  "radar_gsc": {"summary": "3 query themes (2 new) from 1 property: pailpal.example 3", "requests": 0, "seconds": 0.03},
+  "radar_hn": {"summary": "2 asks kept (1 new) from 2 candidates, 13 searches", "requests": 15, "seconds": 4.71},
+  "radar_reddit": {"summary": "not connected: the example robots policy disallows search", "requests": 1, "seconds": 0.04},
+  "radar_govuk": {"summary": "2 announcements, consultations and guidance with a deadline or a new duty (2 new), 11 searches", "requests": 13, "seconds": 2.51},
+  "radar_datagovuk": {"summary": "4 recently updated datasets from 2 publishers (3 new)", "requests": 7, "seconds": 1.67},
+  "radar_appstore": {"summary": "not connected: the example robots policy disallows reviews", "requests": 1, "seconds": 0.07},
+  "radar_wikipedia": {"summary": "2 of 2 articles measured (1 new)", "requests": 4, "seconds": 0.82}
+ }
+}

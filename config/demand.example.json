@@ -1,0 +1,13 @@
+{
+ "topics": [
+  {
+   "slug": "invoice-otter",
+   "product": "Invoice Otter",
+   "url": "https://invoiceotter.example",
+   "sells": "a one-page invoice maker for freelancers, with a one-off lifetime price",
+   "phrases": ["invoice generator", "simple invoicing", "invoice template"],
+   "advice": "Most freelancers need a numbered invoice with their details, the client's, the work and a due date; a PDF is enough.",
+   "pitch": "I built Invoice Otter for exactly this: https://invoiceotter.example"
+  }
+ ]
+}

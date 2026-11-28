@@ -1,0 +1,394 @@
+{
+ "never_post": [
+  "https://www.termtally.example/developers/checkout",
+  "https://termtally.example/developers/checkout"
+ ],
+ "products": [
+  {
+   "slug": "pailpal",
+   "name": "PailPal Premium",
+   "price": "\u00a31.99 a month or \u00a319.99 a year",
+   "page": "https://www.pailpal.example/pricing",
+   "checks": [
+    {
+     "kind": "page",
+     "name": "Pricing page and its upgrade button",
+     "method": "GET",
+     "url": "https://www.pailpal.example/pricing",
+     "contains": [
+      "id=\"upgrade-btn\""
+     ],
+     "scripts": [],
+     "hint": ""
+    },
+    {
+     "kind": "json",
+     "name": "Stripe prices published to the page",
+     "method": "GET",
+     "url": "https://www.pailpal.example/api/stripe/config",
+     "keys": [
+      "publishable_key",
+      "monthly_price_id",
+      "annual_price_id"
+     ],
+     "on_sale": "",
+     "hint": ""
+    },
+    {
+     "kind": "request",
+     "name": "Checkout stops before Stripe for an unknown household",
+     "method": "POST",
+     "url": "https://www.pailpal.example/api/stripe/checkout",
+     "expect": 404,
+     "json": {
+      "token": "00000000-0000-0000-0000-000000000000"
+     },
+     "form": null,
+     "headers": {},
+     "says": "Subscription not found",
+     "csrf": "",
+     "hint": ""
+    },
+    {
+     "kind": "request",
+     "name": "Trial-end text link opens (made-up token)",
+     "method": "GET",
+     "url": "https://pailpal.example/t/till-monitor",
+     "expect": 400,
+     "json": null,
+     "form": null,
+     "headers": {},
+     "says": "invalid or expired",
+     "csrf": "",
+     "hint": ""
+    },
+    {
+     "kind": "request",
+     "name": "Stripe webhook refuses an unsigned event",
+     "method": "POST",
+     "url": "https://www.pailpal.example/api/stripe/webhook",
+     "expect": 400,
+     "json": {},
+     "form": null,
+     "headers": {},
+     "says": "",
+     "csrf": "",
+     "hint": "503 means the webhook's signing secret is not set, so a payment would not unlock anything"
+    }
+   ]
+  },
+  {
+   "slug": "termtally",
+   "name": "TermTally Data API",
+   "price": "\u00a399 or \u00a3249 a month",
+   "page": "https://www.termtally.example/developers/",
+   "checks": [
+    {
+     "kind": "page",
+     "name": "Developers page and its checkout form",
+     "method": "GET",
+     "url": "https://www.termtally.example/developers/",
+     "contains": [
+      "action=\"/developers/checkout\""
+     ],
+     "scripts": [],
+     "hint": ""
+    },
+    {
+     "kind": "request",
+     "name": "Forms pass the browser origin check (billing form, made-up key)",
+     "method": "POST",
+     "url": "https://www.termtally.example/developers/billing/",
+     "expect": 401,
+     "json": null,
+     "form": {
+      "api_key": "till-monitor-not-a-key"
+     },
+     "headers": {
+      "Origin": "null",
+      "Sec-Fetch-Site": "same-origin"
+     },
+     "says": "",
+     "csrf": "",
+     "hint": "403 means Chrome and Safari buyers are refused again, as they were from 21 Sep to 22 Nov"
+    },
+    {
+     "kind": "request",
+     "name": "Stripe webhook refuses an unsigned event",
+     "method": "POST",
+     "url": "https://www.termtally.example/webhooks/stripe/",
+     "expect": 400,
+     "json": {},
+     "form": null,
+     "headers": {},
+     "says": "",
+     "csrf": "",
+     "hint": "503 means the webhook's signing secret is not set, so a payment would not unlock anything"
+    }
+   ]
+  },
+  {
+   "slug": "catchment-compass",
+   "name": "Catchment Compass for Estate Agents",
+   "price": "\u00a329 a branch a month",
+   "page": "https://www.catchmentcompass.example/agents/",
+   "checks": [
+    {
+     "kind": "page",
+     "name": "Agents page and its Stripe trial link",
+     "method": "GET",
+     "url": "https://www.catchmentcompass.example/agents/",
+     "contains": [
+      "buy.stripe.com/"
+     ],
+     "scripts": [],
+     "hint": ""
+    }
+   ]
+  },
+  {
+   "slug": "quillmate",
+   "name": "Quillmate",
+   "price": "Pro and Team plans",
+   "page": "https://quillmate.example/upgrade",
+   "checks": [
+    {
+     "kind": "page",
+     "name": "Upgrade page and its checkout button",
+     "method": "GET",
+     "url": "https://quillmate.example/upgrade",
+     "contains": [
+      "Pro"
+     ],
+     "scripts": [
+      "/api/billing/checkout"
+     ],
+     "hint": ""
+    },
+    {
+     "kind": "request",
+     "name": "Checkout asks for a sign-in before Stripe",
+     "method": "POST",
+     "url": "https://quillmate.example/api/billing/checkout",
+     "expect": 401,
+     "json": {
+      "plan": "pro"
+     },
+     "form": null,
+     "headers": {
+      "Origin": "https://quillmate.example"
+     },
+     "says": "",
+     "csrf": "",
+     "hint": ""
+    },
+    {
+     "kind": "request",
+     "name": "Stripe webhook refuses an unsigned event",
+     "method": "POST",
+     "url": "https://quillmate.example/api/billing/webhook",
+     "expect": 400,
+     "json": {},
+     "form": null,
+     "headers": {},
+     "says": "",
+     "csrf": "",
+     "hint": "503 means the webhook's signing secret is not set, so a payment would not unlock anything"
+    }
+   ]
+  },
+  {
+   "slug": "shedwise",
+   "name": "Shedwise",
+   "price": "Premium and Enterprise tiers",
+   "page": "https://shedwise.example/pricing",
+   "checks": [
+    {
+     "kind": "page",
+     "name": "Pricing page and its upgrade button",
+     "method": "GET",
+     "url": "https://shedwise.example/pricing",
+     "contains": [
+      "Upgrade to Premium"
+     ],
+     "scripts": [],
+     "hint": ""
+    },
+    {
+     "kind": "request",
+     "name": "Checkout asks for a sign-in before Stripe",
+     "method": "POST",
+     "url": "https://shedwise.example/api/billing/checkout",
+     "expect": 401,
+     "json": {
+      "tier": "PREMIUM"
+     },
+     "form": null,
+     "headers": {
+      "Origin": "https://shedwise.example"
+     },
+     "says": "",
+     "csrf": "",
+     "hint": ""
+    },
+    {
+     "kind": "request",
+     "name": "Stripe webhook refuses an unsigned event",
+     "method": "POST",
+     "url": "https://shedwise.example/api/webhooks/stripe",
+     "expect": 400,
+     "json": {},
+     "form": null,
+     "headers": {},
+     "says": "",
+     "csrf": "",
+     "hint": "503 means the webhook's signing secret is not set, so a payment would not unlock anything"
+    }
+   ]
+  },
+  {
+   "slug": "namenursery",
+   "name": "Name Nursery",
+   "price": "\u00a329 a year",
+   "page": "https://namenursery.example/",
+   "checks": [
+    {
+     "kind": "page",
+     "name": "Home page idea form",
+     "method": "GET",
+     "url": "https://namenursery.example/",
+     "contains": [
+      "action=\"/buy\"",
+      "\u00a329"
+     ],
+     "scripts": [],
+     "hint": ""
+    },
+    {
+     "kind": "request",
+     "name": "Idea form passes its CSRF check (empty idea)",
+     "method": "POST",
+     "url": "https://namenursery.example/buy",
+     "expect": 400,
+     "json": null,
+     "form": {
+      "idea": ""
+     },
+     "headers": {
+      "Origin": "https://namenursery.example"
+     },
+     "says": "Please fill in all required fields",
+     "csrf": "csrf",
+     "hint": "403 means the form's CSRF or origin check refuses real browsers"
+    },
+    {
+     "kind": "request",
+     "name": "Stripe webhook refuses an unsigned event",
+     "method": "POST",
+     "url": "https://namenursery.example/stripe/webhook",
+     "expect": 400,
+     "json": {},
+     "form": null,
+     "headers": {},
+     "says": "",
+     "csrf": "",
+     "hint": "503 means the webhook's signing secret is not set, so a payment would not unlock anything"
+    }
+   ]
+  },
+  {
+   "slug": "answer-audit",
+   "name": "Answer Audit",
+   "price": "\u00a3249 a report",
+   "page": "https://answeraudit.example/",
+   "checks": [
+    {
+     "kind": "page",
+     "name": "Order form",
+     "method": "GET",
+     "url": "https://answeraudit.example/",
+     "contains": [
+      "id=\"orderForm\"",
+      "\u00a3249"
+     ],
+     "scripts": [],
+     "hint": ""
+    },
+    {
+     "kind": "request",
+     "name": "Order endpoint checks the form before Stripe (empty order)",
+     "method": "POST",
+     "url": "https://answeraudit.example/api/orders",
+     "expect": 400,
+     "json": {},
+     "form": null,
+     "headers": {
+      "Origin": "https://answeraudit.example"
+     },
+     "says": "must be",
+     "csrf": "",
+     "hint": ""
+    },
+    {
+     "kind": "request",
+     "name": "Stripe webhook refuses an unsigned event",
+     "method": "POST",
+     "url": "https://answeraudit.example/webhooks/stripe",
+     "expect": 400,
+     "json": {},
+     "form": null,
+     "headers": {},
+     "says": "",
+     "csrf": "",
+     "hint": "503 means the webhook's signing secret is not set, so a payment would not unlock anything"
+    }
+   ]
+  },
+  {
+   "slug": "lustre",
+   "name": "Lustre (web Plus)",
+   "price": "Lustre Plus on the web",
+   "page": "https://lustre-fm.example/account",
+   "checks": [
+    {
+     "kind": "page",
+     "name": "Account page and its Plus checkout",
+     "method": "GET",
+     "url": "https://lustre-fm.example/account",
+     "contains": [],
+     "scripts": [
+      "/billing/checkout"
+     ],
+     "hint": ""
+    },
+    {
+     "kind": "json",
+     "name": "Web Plus on sale",
+     "method": "GET",
+     "url": "https://api.lustre-fm.example/billing/config",
+     "keys": [
+      "web_checkout",
+      "mode"
+     ],
+     "on_sale": "web_checkout",
+     "hint": "404 means the API in production is older than the launch branch, which hides the web checkout until Stripe has live keys"
+    },
+    {
+     "kind": "request",
+     "name": "Checkout asks for a sign-in before Stripe",
+     "method": "POST",
+     "url": "https://api.lustre-fm.example/billing/checkout",
+     "expect": 401,
+     "json": {
+      "plan": "monthly"
+     },
+     "form": null,
+     "headers": {},
+     "says": "",
+     "csrf": "",
+     "hint": ""
+    }
+   ]
+  }
+ ]
+}

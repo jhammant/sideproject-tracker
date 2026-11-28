@@ -1,0 +1,20 @@
+{
+ "day": "2026-11-20",
+ "sites": {
+  "pailpal.example": {"visitors": 57, "views": 143, "source": "posthog"},
+  "quillmate.example": {"visitors": 23, "views": 68, "errors": 1, "callers": 32, "calls": 141, "source": "edge"}
+ },
+ "stars": {"total": 36, "repos": {"fixture-kiln-dial": 36}},
+ "revenue": {
+  "adsense": {"currency": "gbp", "day": 864, "month": 10250,
+              "sites": {"pailpal.example": 800, "not-a-project.example.co.uk": 64}},
+  "stripe": {
+   "QUILLMATE": {"day": {"gbp": 1900, "usd": 500}, "month": {"gbp": 5700, "usd": 500}, "payments": 2,
+              "refunded": {"gbp": 0, "usd": 0}, "subscriptions": 3, "mrr": {"gbp": 5700}},
+   "TEST_STUDIO": {"day": {}, "month": {}, "payments": 0, "refunded": {}, "subscriptions": 0, "mrr": {}}
+  }
+ },
+ "missing": ["PostHog"],
+ "failed": ["GitHub: HTTP 403 from https://api.github.com/users/example-user/repos"],
+ "unmeasured": {"catchmentcompass.example": "hosted on AWS, no PostHog tag"}
+}

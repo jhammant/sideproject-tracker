@@ -1,0 +1,36 @@
+{
+  "updated": "2026-11-25",
+  "month_to_date": 3365.5,
+  "projected_month": 4206.88,
+  "last_30d": 3804.75,
+  "previous_30d": 2902.0,
+  "target": 6000,
+  "pct_of_target": 56.1,
+  "projects": [
+    {
+      "name": "Folio Press",
+      "link": "https://folio.example",
+      "month_to_date": 1668.5,
+      "last_30d": 1921.75,
+      "share_pct": 49.6
+    },
+    {
+      "name": "Tide Table",
+      "link": "https://tidetable.example",
+      "month_to_date": 981.0,
+      "last_30d": 1096.0,
+      "share_pct": 29.1
+    },
+    {
+      "name": "Stitchbook",
+      "month_to_date": 471.25,
+      "last_30d": 515.25,
+      "share_pct": 14.0
+    }
+  ],
+  "other_projects": {
+    "month_to_date": 244.75,
+    "last_30d": 271.75,
+    "share_pct": 7.3
+  }
+}

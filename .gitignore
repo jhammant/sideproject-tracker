@@ -1,0 +1,30 @@
+data/
+.venv
+__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+!.env.example
+.DS_Store
+secret
+backups/
+*.bak-*
+.worktrees/
+agent/secrets/
+# your own catalogues (the examples are committed)
+config/tills.json
+config/demand.json
+# your own portfolio (seed/playbooks.json is committed; demo/ has the made-up one)
+seed/projects.json
+seed/growth.json
+agent.env
+agent/state/
+agent/work/
+agent/logs/
+agent/STOP
+/public-progress.json
+/public-progress-site/

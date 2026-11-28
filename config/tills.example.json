@@ -1,0 +1,20 @@
+{
+ "never_post": ["https://shop.example.com/checkout/start"],
+ "products": [
+  {
+   "slug": "kettlewatch",
+   "name": "KettleWatch office plan",
+   "price": "£4 a month",
+   "page": "https://kettlewatch.example/pricing",
+   "checks": [
+    {"kind": "page", "name": "Pricing page and its upgrade button", "url": "https://kettlewatch.example/pricing",
+     "contains": ["Upgrade"]},
+    {"kind": "json", "name": "Stripe prices published to the page", "url": "https://kettlewatch.example/api/billing/config",
+     "keys": ["price_id"], "on_sale": "on_sale"},
+    {"kind": "request", "name": "Checkout asks for a sign-in before Stripe", "url": "https://kettlewatch.example/api/billing/checkout",
+     "expect": 401, "json": {"plan": "office"}, "headers": {"Origin": "https://kettlewatch.example"}},
+    {"kind": "webhook", "url": "https://kettlewatch.example/api/billing/webhook"}
+   ]
+  }
+ ]
+}

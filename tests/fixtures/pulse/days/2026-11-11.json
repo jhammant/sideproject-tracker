@@ -1,0 +1,53 @@
+{
+ "day": "2026-11-11",
+ "sites": {
+  "glazefolio.example": {
+   "visitors": 84,
+   "views": 253,
+   "errors": 2,
+   "callers": 91,
+   "calls": 456,
+   "source": "edge"
+  },
+  "kilnroster.example": {
+   "visitors": 39,
+   "views": 119,
+   "errors": 3,
+   "callers": 53,
+   "calls": 267,
+   "source": "edge"
+  },
+  "tilebarter.example": {
+   "visitors": 22,
+   "views": 69,
+   "errors": 0,
+   "callers": 43,
+   "calls": 218,
+   "source": "edge"
+  },
+  "wheel.studio.example": {
+   "visitors": 15,
+   "views": 50,
+   "errors": 2,
+   "callers": 50,
+   "calls": 255,
+   "source": "edge"
+  }
+ },
+ "stars": {
+  "total": 173,
+  "repos": {
+   "FixtureGlazeDeck": 81,
+   "fixture-kiln-dial": 25,
+   "fixture-tile-roll": 14,
+   "fixture-clay-index": 53
+  }
+ },
+ "revenue": {},
+ "missing": [
+  "PostHog",
+  "AdSense",
+  "Stripe"
+ ],
+ "failed": []
+}

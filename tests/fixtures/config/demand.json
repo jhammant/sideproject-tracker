@@ -1,0 +1,114 @@
+{
+ "topics": [
+  {
+   "slug": "catchment-compass",
+   "product": "Catchment Compass",
+   "url": "https://www.catchmentcompass.example",
+   "sells": "UK school catchments and admissions: the published cut-off distances, nearby schools and a guide to the chance of a place, free for parents; a \u00a329 a month schools widget for estate agents' listings",
+   "phrases": [
+    "catchment",
+    "school admissions",
+    "school admission",
+    "school places",
+    "school place",
+    "school applications",
+    "Ofsted"
+   ],
+   "advice": "Councils publish last year's allocation data (the distance the last child was offered a place from) in their admissions booklets; that number moves every year, so look at three years, not one.",
+   "pitch": "I built Catchment Compass, which puts those published cut-off distances on a map for any UK postcode: https://www.catchmentcompass.example"
+  },
+  {
+   "slug": "termtally",
+   "product": "TermTally Data API",
+   "url": "https://www.termtally.example/developers/",
+   "sells": "UK school term and holiday dates by council and by school, source-verified, as a JSON API for developers (\u00a399 or \u00a3249 a month, free key to try)",
+   "phrases": [
+    "term dates",
+    "school term",
+    "school holidays",
+    "school holiday",
+    "half term",
+    "inset day",
+    "school calendar"
+   ],
+   "advice": "Councils publish term dates a year or two ahead, but academies and free schools set their own, so a council list is wrong for a lot of schools; check per school where it matters.",
+   "pitch": "I built TermTally, which has UK term and holiday dates by council and by school as an API: https://www.termtally.example/developers/"
+  },
+  {
+   "slug": "pailpal",
+   "product": "PailPal",
+   "url": "https://www.pailpal.example",
+   "sells": "free UK bin collection day reminders by email (texts on Premium), for about 350 councils",
+   "phrases": [
+    "bin collection",
+    "bin day",
+    "bin days",
+    "bins collected",
+    "rubbish collection",
+    "waste collection",
+    "recycling collection",
+    "recycling day",
+    "trash day"
+   ],
+   "advice": "Most UK councils have a bin-day lookup by postcode or UPRN on their own site; very few offer a feed, and holiday weeks (Christmas especially) shift the days.",
+   "pitch": "I built PailPal, which sends a reminder the evening before your bins go out, for most UK councils: https://www.pailpal.example"
+  },
+  {
+   "slug": "kerbkeeper",
+   "product": "KerbKeeper",
+   "url": "https://kerbkeeper.example",
+   "sells": "\"can I park here?\" for London streets: kerbside parking rules from open data, by time of day",
+   "phrases": [
+    "parking in London",
+    "London parking",
+    "parking restrictions",
+    "parking rules",
+    "controlled parking",
+    "parking zone",
+    "parking ticket",
+    "parking fine",
+    "parking app"
+   ],
+   "advice": "In London the rules are set borough by borough (and by the controlled parking zone), and the signs on the street are what count, so any app is a guide rather than the law.",
+   "pitch": "I built KerbKeeper, which shows the kerbside rules for a London street at the time you'll be there, from the boroughs' open data: https://kerbkeeper.example"
+  },
+  {
+   "slug": "answer-audit",
+   "product": "Answer Audit",
+   "url": "https://answeraudit.example",
+   "sells": "a report of how often ChatGPT, Claude, Gemini and Grok name a brand against its competitors when asked buying questions (\u00a3249 one-off, or monthly monitoring)",
+   "phrases": [
+    "AI visibility",
+    "AI search visibility",
+    "generative engine optimization",
+    "generative engine optimisation",
+    "LLM SEO",
+    "AI SEO",
+    "show up in ChatGPT",
+    "recommended by ChatGPT",
+    "ChatGPT recommends",
+    "AI Overviews",
+    "rank in ChatGPT"
+   ],
+   "advice": "Ask the same buying questions across several models, several times each: answers vary a lot run to run, so one screenshot says very little.",
+   "pitch": "I built Answer Audit, which asks the main models a set of buying questions and counts how often you and your competitors are named: https://answeraudit.example"
+  },
+  {
+   "slug": "namenursery",
+   "product": "Name Nursery",
+   "url": "https://namenursery.example",
+   "sells": "type an idea, get available domain names and a ready-made one-page site, bought and set up for you (\u00a329 a year)",
+   "phrases": [
+    "domain name",
+    "domain names",
+    "name for my",
+    "naming my",
+    "domain for my",
+    "available domain",
+    "register a domain"
+   ],
+   "advice": "Check the renewal price as well as the first year's: many cheap or premium names renew at several times the headline price.",
+   "pitch": "I built Name Nursery, which turns an idea into available names plus a one-page site in a couple of minutes: https://namenursery.example"
+  }
+ ]
+}

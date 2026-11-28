@@ -1,0 +1,45 @@
+{
+ "day": "2026-11-04",
+ "sites": {
+  "glazefolio.example": {
+   "visitors": 71,
+   "views": 214,
+   "errors": 1,
+   "callers": 78,
+   "calls": 391,
+   "source": "edge"
+  },
+  "kilnroster.example": {
+   "visitors": 26,
+   "views": 80,
+   "errors": 2,
+   "callers": 40,
+   "calls": 202,
+   "source": "edge"
+  },
+  "slipchart.example": {
+   "visitors": 46,
+   "views": 142,
+   "errors": 0,
+   "callers": 74,
+   "calls": 374,
+   "source": "edge"
+  },
+  "wheel.studio.example": {
+   "visitors": 19,
+   "views": 62,
+   "errors": 1,
+   "callers": 54,
+   "calls": 275,
+   "source": "edge"
+  }
+ },
+ "stars": null,
+ "revenue": {},
+ "missing": [
+  "PostHog",
+  "AdSense",
+  "Stripe"
+ ],
+ "failed": []
+}

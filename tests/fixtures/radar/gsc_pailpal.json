@@ -1,0 +1,17 @@
+{
+ "host": "pailpal.example",
+ "from": "2026-03-21",
+ "to": "2026-04-19",
+ "rows": [
+  {"query": "pailpal lid colours", "clicks": 13, "impressions": 165, "position": 2.6},
+  {"query": "clayfen peel pail rota", "clicks": 8, "impressions": 218, "position": 6.3},
+  {"query": "lid exchange in ashpot hollow", "clicks": 6, "impressions": 174, "position": 5.4},
+  {"query": "stonecup peel pail rota", "clicks": 5, "impressions": 196, "position": 7.2},
+  {"query": "orchard pail liners", "clicks": 4, "impressions": 76, "position": 3.1},
+  {"query": "clayfen peel pail rota", "clicks": 8, "impressions": 218, "position": 6.3},
+  {"query": "lid exchange for sprig quay", "clicks": 2, "impressions": 155, "position": 9.7},
+  {"query": "glazewick peel pail rota", "clicks": 1, "impressions": 117, "position": 12.4},
+  {"query": "return a cracked pail to slipmere", "clicks": 0, "impressions": 83, "position": 27.8},
+  {"query": "collect bent pail handles in tilefen", "clicks": 0, "impressions": 17, "position": 14.2}
+ ]
+}

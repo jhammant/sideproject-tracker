@@ -1,0 +1,15 @@
+{
+  "title": "The monthly ledger",
+  "subtitle": "A fictional portfolio on the way to earning a full-time income.",
+  "owner": "Robin Ellis",
+  "currency_symbol": "£",
+  "target": 6000,
+  "projects": [
+    {"slug": "folio-press", "name": "Folio Press", "link": "https://folio.example"},
+    {"slug": "tidetable", "name": "Tide Table", "link": "https://tidetable.example"},
+    "stitchbook"
+  ],
+  "show_other": true,
+  "measurement_note": "Revenue the tracker records from ad networks and payments, in GBP, before costs.",
+  "output_dir": "public-progress-site"
+}

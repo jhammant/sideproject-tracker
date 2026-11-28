@@ -1,0 +1,277 @@
+"""Money: the monthly target, what came in, and which site, family and source it came from.
+
+A day's total is what the projects earned that day (project_metrics.revenue_gbp: read by the pulse collector or
+typed in by hand) plus what the pulse collector read but could not place on a project (settings.pulse_revenue).
+Only complete days count, so every window ends on yesterday. Pounds only: other currencies are listed, never
+converted.
+"""
+import calendar
+import sqlite3
+
+from .. import config, db
+from . import portfolio as portfolio_logic
+from .util import get_setting, set_setting, shift, span
+
+SERIES_DAYS = 90
+EARNING_MODELS = ("ads", "subscriptions", "one-off", "affiliate")
+NO_CATEGORY = "Not filed"
+MIN_MATCHED_DAYS = 7                     # days with both a visitor count and a revenue figure before a rate is shown
+
+
+def target(conn: sqlite3.Connection) -> float | None:
+    saved = get_setting(conn, "revenue_target", {}) or {}
+    if not isinstance(saved, dict) or "monthly_gbp" not in saved:
+        return config.TARGET_MONTHLY
+    value = saved["monthly_gbp"]
+    return float(value) if isinstance(value, (int, float)) and value > 0 else None
+
+
+def set_target(conn: sqlite3.Connection, monthly_gbp: float | None) -> float | None:
+    set_setting(conn, "revenue_target", {"monthly_gbp": round(monthly_gbp, 2) if monthly_gbp is not None else None, "changed_at": db.now()})
+    return target(conn)
+
+
+def pulse_days(conn: sqlite3.Connection) -> dict:
+    days = get_setting(conn, "pulse_revenue", {}) or {}
+    return days if isinstance(days, dict) else {}
+
+
+def by_day(conn: sqlite3.Connection, start: str, end: str) -> dict:
+    """day -> pounds, over every project plus the money that is on no project."""
+    out: dict = {}
+    for r in db.rows(conn, """
+            SELECT day, SUM(value) AS value FROM project_metrics
+            WHERE metric = 'revenue_gbp' AND day BETWEEN ? AND ? GROUP BY day""", (start, end)):
+        out[r["day"]] = r["value"] or 0.0
+    for day, entry in pulse_days(conn).items():
+        if start <= day <= end and isinstance(entry, dict):
+            out[day] = out.get(day, 0.0) + (entry.get("unattributed_gbp") or 0.0)
+    return out
+
+
+def by_project(conn: sqlite3.Connection, start: str, end: str) -> dict:
+    return portfolio_logic.project_metric_sums(conn, "revenue_gbp", start, end)
+
+
+def window(days: dict, start: str, end: str) -> float:
+    return round(sum(v for d, v in days.items() if start <= d <= end), 2)
+
+
+def by_source(conn: sqlite3.Connection, start: str, end: str) -> list[dict]:
+    """Where the money came in: each feed the pulse collector read, and what was typed in by hand."""
+    found: dict = {}
+    for day, entry in pulse_days(conn).items():
+        if not (start <= day <= end) or not isinstance(entry, dict):
+            continue
+        for name, amount in (entry.get("sources") or {}).items():
+            found[name] = found.get(name, 0.0) + (amount or 0.0)
+    manual = conn.execute("""
+        SELECT SUM(value) AS value FROM project_metrics
+        WHERE metric = 'revenue_gbp' AND source = 'manual' AND day BETWEEN ? AND ?""", (start, end)).fetchone()["value"]
+    if manual:
+        found["typed in by hand"] = manual
+    return [{"source": name, "gbp": round(amount, 2)}
+            for name, amount in sorted(found.items(), key=lambda item: (-item[1], item[0])) if abs(amount) >= 0.005]
+
+
+def recurring(conn: sqlite3.Connection) -> dict | None:
+    """Monthly recurring revenue as Stripe reported it on the newest day that carried it; None before any did.
+    When a Stripe account is split by product it also says which project and which product the money is for."""
+    saved = get_setting(conn, "pulse_mrr", None)
+    if not isinstance(saved, dict) or not isinstance(saved.get("gbp"), (int, float)):
+        return None
+    out = {"gbp": round(saved["gbp"], 2), "day": saved.get("day"), "subscriptions": saved.get("subscriptions"),
+           "accounts": saved.get("accounts") or {}}
+    out.update({key: saved[key] for key in ("projects", "products", "unattributed_gbp") if key in saved})
+    return out
+
+
+def failing(conn: sqlite3.Connection) -> list[str]:
+    """Money feeds that have a key but did not answer on the newest day ("AdSense: ... answered 400")."""
+    status = get_setting(conn, "pulse_status", {}) or {}
+    failed = status.get("failed") if isinstance(status, dict) else []
+    return [str(line) for line in failed or []
+            if str(line).split(":", 1)[0].strip().lower().startswith(portfolio_logic.REVENUE_SOURCES)]
+
+
+def per_thousand(revenue_days: dict, visitor_days: dict) -> dict | None:
+    """Pounds per 1,000 visitors over the days that have both numbers: a site whose visitors have only been
+    counted for a week is not divided into a month of revenue. None until there are enough such days."""
+    both = [d for d in revenue_days if visitor_days.get(d)]
+    visitors = sum(visitor_days[d] for d in both)
+    if len(both) < MIN_MATCHED_DAYS or not visitors:
+        return None
+    return {"gbp": round(sum(revenue_days[d] for d in both) / visitors * 1000, 2), "days": len(both)}
+
+
+PAID_MODELS = ("subscriptions", "one-off")
+PAID_TAG = "paid-plan"                   # an ad site that also sells something (PailPal Premium) carries this tag
+
+
+def sells(project: dict) -> bool:
+    """Does a customer pay for this? Its main model says so, or it is tagged as having a paid plan."""
+    return project.get("revenue_model") in PAID_MODELS or PAID_TAG in (project.get("tags") or [])
+
+
+# In the order a stranger meets them. Each is a shared pattern, so its state and evidence live on the Patterns grid.
+FUNNEL_STEPS = (
+    ("analytics", "Visitors are counted"),
+    ("pricing_page", "A price can be found"),
+    ("stripe", "Checkout is on the site"),
+    ("stripe_live", "A real payment has been proven"),
+    ("conversion_tracking", "Sign-ups and payments are counted"),
+    ("email_capture", "People not ready to pay can leave an email"),
+    ("revenue_tracking", "Its money reaches this site"),
+)
+
+
+def paid_funnel(portfolio: dict, per_project_30d: dict, ever: set) -> list[dict]:
+    """For each product a customer pays for: every step from stranger to counted payment, and the first one that
+    is not known to be in place. 'unknown' is not 'yes': an unproven checkout is the usual reason for no sales."""
+    rows = []
+    for p in portfolio["projects"]:
+        if not sells(p) or p["status"] == "retired":
+            continue
+        states = p["patterns"]["states"]
+        steps = [{"key": key, "label": label, "state": states.get(key, "unknown")} for key, label in FUNNEL_STEPS]
+        applies = [s for s in steps if s["state"] != "na"]
+        blocker = next((s for s in applies if s["state"] != "yes"), None)
+        rows.append({
+            "slug": p["slug"], "name": p["name"], "status": p["status"], "revenue_model": p["revenue_model"],
+            "visitors_30d": p["visitors_30d"], "measured": p["measured"],
+            "revenue_30d": round(per_project_30d.get(p["id"]) or 0.0, 2) if p["id"] in ever else None,
+            "steps": steps, "in_place": sum(1 for s in applies if s["state"] == "yes"), "of": len(applies),
+            "next_step": blocker,
+        })
+    rows.sort(key=lambda r: (-(r["revenue_30d"] or 0), -(r["visitors_30d"] or 0), r["name"].lower()))
+    return rows
+
+
+def paid_totals(conn: sqlite3.Connection, rows: list[dict], start: str, end: str, funnel: list[dict],
+                off_project: float = 0.0) -> dict:
+    """Money from paying customers against money from ads. Until a payments feed is connected the first is not
+    known, and it is never shown as zero pounds. `off_project` is payment money that is on no project (a
+    Stripe payment with no product): it is in the feed's total and in no row, so it is added back before the
+    payments are taken off to leave the ads."""
+    feeds = by_source(conn, start, end)
+    from_payments = round(sum(f["gbp"] for f in feeds if f["source"].startswith("stripe")), 2)
+    connected = "Stripe" not in portfolio_logic.revenue_not_connected(conn)
+    paid_models = round(sum(r["last_30d"] or 0 for r in rows if r["revenue_model"] in PAID_MODELS), 2)
+    total = round(sum(r["last_30d"] or 0 for r in rows) + off_project, 2)
+    paid = max(from_payments, paid_models)
+    return {"connected": connected, "last_30d": paid if (connected or paid) else None,
+            "ads_last_30d": round(total - paid, 2) if rows else None, "funnel": funnel}
+
+
+def headline(conn: sqlite3.Connection, today: str | None = None) -> dict:
+    """The few numbers the overview and the weekly message show."""
+    today = today or db.today()
+    yesterday = shift(today, -1)
+    goal = target(conn)
+    month_start = today[:8] + "01"
+    days = by_day(conn, shift(today, -60), yesterday)
+    elapsed = int(today[8:10]) - 1                                  # complete days of this month
+    in_month = calendar.monthrange(int(today[:4]), int(today[5:7]))[1]
+    last_30 = window(days, shift(today, -30), yesterday)
+    previous_30 = window(days, shift(today, -60), shift(today, -31))
+    month_to_date = window(days, month_start, yesterday) if elapsed else 0.0
+    known = bool(days) or bool(pulse_days(conn))
+    not_connected = portfolio_logic.revenue_not_connected(conn)
+    return {
+        "target_gbp": goal,
+        "known": known,                                             # False until a first figure has ever arrived
+        "last_30d": last_30 if known else None,
+        "previous_30d": previous_30 if known else None,
+        "month": today[:7],
+        "month_to_date": month_to_date if known else None,
+        "month_days": {"elapsed": elapsed, "of": in_month},
+        "projected_month": round(month_to_date / elapsed * in_month, 2) if known and elapsed else None,
+        "pct_of_target": round(last_30 / goal * 100, 1) if known and goal is not None else None,
+        "gap_gbp": round(max(0.0, goal - last_30), 2) if known and goal is not None else None,
+        "per_day_needed": round(goal / 30, 2) if goal is not None else None,
+        "per_day_now": round(last_30 / 30, 2) if known else None,
+        "recurring": recurring(conn),
+        "not_connected": not_connected,
+        "failing": failing(conn),
+    }
+
+
+def summary(conn: sqlite3.Connection, today: str | None = None) -> dict:
+    """Everything the Revenue page shows."""
+    today = today or db.today()
+    yesterday = shift(today, -1)
+    head = headline(conn, today)
+    month_start = today[:8] + "01"
+    portfolio = portfolio_logic.load(conn, today)
+    last = by_project(conn, shift(today, -30), yesterday)
+    before = by_project(conn, shift(today, -60), shift(today, -31))
+    this_month = by_project(conn, month_start, yesterday) if head["month_days"]["elapsed"] else {}
+    per_day: dict = {}
+    for r in db.rows(conn, """
+            SELECT project_id, day, SUM(value) AS value FROM project_metrics
+            WHERE metric = 'revenue_gbp' AND day BETWEEN ? AND ? GROUP BY project_id, day""",
+                     (shift(today, -30), yesterday)):
+        per_day.setdefault(r["project_id"], {})[r["day"]] = r["value"]
+    ever = {r["project_id"] for r in conn.execute(
+        "SELECT DISTINCT project_id FROM project_metrics WHERE metric = 'revenue_gbp'")}
+
+    rows = []
+    for p in portfolio["projects"]:
+        earns = p["revenue_model"] in EARNING_MODELS
+        if p["id"] not in ever and not (earns and p["status"] != "retired"):
+            continue
+        took = round(last.get(p["id"]) or 0.0, 2)
+        visitors = p["visitors_30d"]
+        rate = per_thousand(per_day.get(p["id"]) or {}, portfolio["traffic"].get(p["id"], {}).get("visitors") or {})
+        rows.append({
+            "slug": p["slug"], "name": p["name"], "category": p.get("category") or "", "kind": p["kind"],
+            "status": p["status"], "revenue_model": p["revenue_model"], "primary_host": p["primary_host"],
+            "connected": p["id"] in ever,
+            "last_30d": took if p["id"] in ever else None,
+            "previous_30d": round(before.get(p["id"]) or 0.0, 2) if p["id"] in ever else None,
+            "month_to_date": round(this_month.get(p["id"]) or 0.0, 2) if p["id"] in ever else None,
+            "visitors_30d": visitors, "visitors_source": p["visitors_source"],
+            "per_1000_visitors": rate["gbp"] if rate else None,
+            "per_1000_days": rate["days"] if rate else None,
+            "monthly_cost": p["monthly_cost"],
+        })
+    rows.sort(key=lambda r: (-(r["last_30d"] or 0), not r["connected"], r["name"].lower()))
+    total = sum(r["last_30d"] or 0 for r in rows)
+    for r in rows:
+        r["share_pct"] = round(r["last_30d"] / total * 100, 1) if total and r["last_30d"] else None
+
+    families: dict = {}
+    for r in rows:
+        family = families.setdefault(r["category"] or NO_CATEGORY, {"category": r["category"] or NO_CATEGORY,
+                                                                   "projects": 0, "last_30d": 0.0, "month_to_date": 0.0})
+        family["projects"] += 1
+        family["last_30d"] = round(family["last_30d"] + (r["last_30d"] or 0), 2)
+        family["month_to_date"] = round(family["month_to_date"] + (r["month_to_date"] or 0), 2)
+
+    loose: dict = {}
+    other: dict = {}
+    since = shift(today, -30)
+    for day, entry in pulse_days(conn).items():
+        if not (since <= day <= yesterday) or not isinstance(entry, dict):
+            continue
+        for label, amount in (entry.get("unattributed") or {}).items():
+            loose[label] = round(loose.get(label, 0.0) + (amount or 0), 2)
+        for currency, amount in (entry.get("other_currencies") or {}).items():
+            other[currency] = round(other.get(currency, 0.0) + (amount or 0), 2)
+
+    dates = span(yesterday, SERIES_DAYS)
+    days = by_day(conn, dates[0], yesterday)
+    costs = portfolio_logic.totals(conn, portfolio)["monthly_cost"]
+    return {
+        "today": today, "to": yesterday, **head,
+        "monthly_cost": costs,
+        "after_costs_30d": round(head["last_30d"] - costs, 2) if head["last_30d"] is not None and costs is not None else None,
+        "projects": rows,
+        "paid": paid_totals(conn, rows, shift(today, -30), yesterday, paid_funnel(portfolio, last, ever),
+                            off_project=sum(amount for label, amount in loose.items() if label.startswith("stripe"))),
+        "categories": sorted(families.values(), key=lambda f: (-f["last_30d"], f["category"].lower())),
+        "sources": by_source(conn, since, yesterday),
+        "unattributed": [{"label": label, "gbp": amount} for label, amount in sorted(loose.items(), key=lambda i: -i[1])],
+        "other_currencies": other,
+        "series": {"dates": dates, "gbp": [round(days[d], 2) if d in days else None for d in dates]},
+    }

@@ -1,0 +1,220 @@
+{
+ "day": "2026-11-20",
+ "sites": {
+  "pailpal.example": {
+   "visitors": 57,
+   "views": 143,
+   "source": "posthog"
+  },
+  "quillmate.example": {
+   "visitors": 23,
+   "views": 68,
+   "errors": 0,
+   "callers": 0,
+   "calls": 0,
+   "source": "edge"
+  }
+ },
+ "stars": null,
+ "revenue": {
+  "adsense": {
+   "currency": "gbp",
+   "day": 446,
+   "month": 19501,
+   "sites": {
+    "www.pailpal.example": 446
+   }
+  },
+  "stripe": {
+   "SHARED": {
+    "day": {
+     "gbp": 7899
+    },
+    "payments": 5,
+    "refunded": {
+     "gbp": 2900
+    },
+    "subscriptions": 6,
+    "mrr": {
+     "gbp": 35423
+    },
+    "month": {
+     "gbp": 9799
+    },
+    "projects": {
+     "answer-audit": {
+      "day": {
+       "gbp": 4900
+      },
+      "payments": 1,
+      "refunded": {},
+      "subscriptions": 0,
+      "mrr": {},
+      "products": {
+       "Test Analysis Sheet": {
+        "id": "prod_TEST001",
+        "day": {
+         "gbp": 4900
+        },
+        "payments": 1,
+        "refunded": {},
+        "subscriptions": 0,
+        "mrr": {}
+       }
+      }
+     },
+     "pailpal": {
+      "day": {
+       "gbp": 499
+      },
+      "payments": 2,
+      "refunded": {},
+      "subscriptions": 3,
+      "mrr": {
+       "gbp": 523
+      },
+      "products": {
+       "Test Renewal Plan": {
+        "id": "prod_TEST002",
+        "day": {
+         "gbp": 199
+        },
+        "payments": 1,
+        "refunded": {},
+        "subscriptions": 3,
+        "mrr": {
+         "gbp": 523
+        }
+       },
+       "prod_TEST003": {
+        "id": null,
+        "day": {
+         "gbp": 300
+        },
+        "payments": 1,
+        "refunded": {},
+        "subscriptions": 0,
+        "mrr": {}
+       }
+      }
+     },
+     "namenursery": {
+      "day": {
+       "gbp": 2900
+      },
+      "payments": 1,
+      "refunded": {},
+      "subscriptions": 0,
+      "mrr": {},
+      "products": {
+       "Test Sample Bundle": {
+        "id": "prod_TEST004",
+        "day": {
+         "gbp": 2900
+        },
+        "payments": 1,
+        "refunded": {},
+        "subscriptions": 0,
+        "mrr": {}
+       }
+      }
+     },
+     "quillmate": {
+      "day": {
+       "gbp": -1900
+      },
+      "payments": 0,
+      "refunded": {
+       "gbp": 1900
+      },
+      "subscriptions": 1,
+      "mrr": {
+       "gbp": 4500
+      },
+      "products": {
+       "Test Solo Seat": {
+        "id": "prod_TEST005",
+        "day": {
+         "gbp": -1900
+        },
+        "payments": 0,
+        "refunded": {
+         "gbp": 1900
+        },
+        "subscriptions": 0,
+        "mrr": {}
+       },
+       "Test Group Seat": {
+        "id": "prod_TEST006",
+        "day": {},
+        "payments": 0,
+        "refunded": {},
+        "subscriptions": 1,
+        "mrr": {
+         "gbp": 4500
+        }
+       }
+      }
+     },
+     "termtally": {
+      "day": {
+       "gbp": -1000
+      },
+      "payments": 0,
+      "refunded": {
+       "gbp": 1000
+      },
+      "subscriptions": 1,
+      "mrr": {
+       "gbp": 29900
+      },
+      "products": {
+       "Test Bulk Access": {
+        "id": "prod_TEST007",
+        "day": {},
+        "payments": 0,
+        "refunded": {},
+        "subscriptions": 1,
+        "mrr": {
+         "gbp": 29900
+        }
+       },
+       "Test Metered Access": {
+        "id": "prod_TEST008",
+        "day": {
+         "gbp": -1000
+        },
+        "payments": 0,
+        "refunded": {
+         "gbp": 1000
+        },
+        "subscriptions": 0,
+        "mrr": {}
+       }
+      }
+     }
+    },
+    "unattributed": {
+     "day": {
+      "gbp": 2500
+     },
+     "payments": 1,
+     "refunded": {},
+     "subscriptions": 1,
+     "mrr": {
+      "gbp": 500
+     },
+     "why": {
+      "no invoice and no checkout session": [
+       "ch_TEST001"
+      ],
+      "product 'Test Retired Plan' is not in stripe_products.json": []
+     }
+    }
+   }
+  }
+ },
+ "missing": [],
+ "failed": [],
+ "unmeasured": {}
+}

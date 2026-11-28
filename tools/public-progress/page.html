@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<title>$title</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper: #fcfdff; --ink: #192e42; --muted: #485d70; --line: #b9cad6;
+  --wash: #eaf2fc; --accent: #254f98; --track: #ccdcee; --forecast: #809cc7;
+  font: 100%/1.5 "Avenir Next", Avenir, system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #16222d; --ink: #eef5fa; --muted: #b9c9d7; --line: #526879;
+    --wash: #213446; --accent: #a9c8ff; --track: #3e546c; --forecast: #7897bd;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-variant-numeric: tabular-nums; }
+main { max-width: 65rem; margin: auto; padding: clamp(1rem, 5vw, 4rem); overflow-wrap: anywhere; }
+header { padding: 1rem 0 clamp(1.5rem, 4vw, 2.5rem); }
+.meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem 1.5rem; align-items: center;
+  color: var(--muted); font-size: .9rem; margin-bottom: 1.3rem; }
+.byline { font-weight: 650; color: var(--ink); }
+.byline::before { content: ''; display: inline-block; width: .8rem; height: .8rem; margin-right: .55rem;
+  border-radius: 50% 50% 0 50%; background: var(--accent); vertical-align: -.06em; }
+h1, h2, p, dl, dd { margin: 0; }
+h1 { font-size: clamp(2.15rem, 5.5vw, 4rem); line-height: 1.05; letter-spacing: -.055em; text-wrap: balance; }
+h2 { font-size: clamp(1.25rem, 2.7vw, 1.6rem); line-height: 1.25; letter-spacing: -.025em; }
+.subtitle { color: var(--muted); max-width: 50rem; margin-top: .9rem; font-size: 1.08rem; }
+.statement { background: var(--wash); border-radius: 1.5rem .4rem 1.5rem .4rem;
+  padding: clamp(1.25rem, 4vw, 2.25rem); display: grid; grid-template-columns: 1.65fr 1fr; gap: 2.5rem; }
+.statement h2 { font-size: 1rem; letter-spacing: 0; font-weight: 650; }
+.month, .rolling { min-width: 0; }
+.current { font-size: clamp(2.75rem, 7.8vw, 5.3rem); letter-spacing: -.065em; line-height: 1.07;
+  font-weight: 650; margin: .65rem 0 .4rem; }
+.target, .projection, .rolling dt, .comparison, .caption, .muted, footer p { color: var(--muted); }
+.target strong, .projection strong { color: var(--ink); }
+.meter { height: 1.25rem; position: relative; overflow: hidden; margin: 1.05rem 0 .7rem;
+  background: var(--track); border-radius: .2rem; }
+.meter::before, .meter::after { content: ''; position: absolute; inset: 0 auto 0 0; }
+.meter::before { width: var(--forecast-width);
+  background: repeating-linear-gradient(125deg, transparent 0 3px, var(--forecast) 3px 5px); }
+.meter::after { width: var(--actual-width); background: var(--accent); }
+.projection { margin-top: .7rem; font-size: .95rem; }
+.rolling { align-self: center; border-left: 1px solid var(--line); padding-left: 2rem; }
+.rolling dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .55rem .5rem;
+  margin: .8rem 0 .5rem; }
+.rolling dd { font-weight: 650; text-align: right; }
+.comparison { font-size: .85rem; }
+section + section, footer { margin-top: clamp(1.75rem, 4vw, 2.6rem); }
+.caption { font-size: .95rem; margin: .35rem 0 1rem; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; }
+td { text-align: right; }
+.history th, .history td { padding: .45rem 0; }
+.history th { width: 6.6rem; font-weight: 550; }
+.history td:last-child { width: 1%; padding-left: .9rem; white-space: nowrap; font-weight: 650; }
+.plot { line-height: 0; }
+.plot svg { display: block; }
+.plot rect { fill: var(--accent); }
+.plot line { stroke: var(--line); }
+.plot .zero { stroke: var(--muted); }
+.projects { margin-top: .9rem; }
+.projects th, .projects td { padding: .8rem .45rem; border-bottom: 1px solid var(--line); }
+.projects th:first-child { padding-left: 0; }
+.projects td:last-child, .projects th:last-child { padding-right: 0; }
+.projects thead th { color: var(--muted); font-size: .85rem; font-weight: 550; text-align: right; }
+.projects thead th:first-child { text-align: left; }
+.projects tbody th { font-weight: 600; }
+.projects small { display: block; color: var(--muted); font-size: .8rem; font-weight: 400; }
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: .18em; }
+a:focus-visible { outline: 2px solid currentColor; outline-offset: .2rem; }
+footer { padding-bottom: 1rem; max-width: 65ch; }
+footer h2 { font-size: 1rem; letter-spacing: 0; }
+footer p { margin-top: .4rem; font-size: .95rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 43rem) {
+  .statement { grid-template-columns: 1fr; gap: 1.3rem; }
+  .rolling { border-left: 0; border-top: 1px solid var(--line); padding: 1rem 0 0; }
+  .rolling dl { margin-top: .45rem; }
+}
+@media (max-width: 32rem) {
+  .projects thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .projects tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-bottom: 1px solid var(--line); padding: .75rem 0; }
+  .projects tbody th { grid-column: 1 / -1; }
+  .projects tbody th, .projects td { border: 0; padding: 0; text-align: left; }
+  .projects td::before { content: attr(data-label); display: block; color: var(--muted); font-size: .78rem;
+    margin: .4rem 0 .1rem; }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="meta">$byline<span>Updated <time datetime="$updated">$date_label</time></span></div>
+  <h1>$title</h1>$subtitle
+</header>
+<section class="statement" aria-label="Revenue summary">
+  <div class="month">
+    <h2>$month to date</h2>
+    <p class="current">$current</p>
+    $meter
+    <p class="projection">Projected month <strong>$projected</strong></p>
+  </div>
+  <div class="rolling">
+    <h2>Rolling revenue</h2>
+    <dl><dt>Last 30 days</dt><dd>$last</dd>
+      <dt>Previous 30 days</dt><dd>$previous</dd></dl>
+    $comparison
+  </div>
+</section>
+<section aria-labelledby="history">
+  <h2 id="history">Month by month</h2>
+  <p class="caption">The latest month-to-date figure recorded for each month.</p>
+  <table class="history"><caption class="sr-only">Monthly revenue snapshots, newest first</caption>
+    <tbody>$history</tbody></table>
+</section>
+<section aria-labelledby="breakdown">
+  <h2 id="breakdown">Revenue by project</h2>
+  $projects
+</section>
+<footer><h2>How this is measured</h2><p>$note</p></footer>
+</main>
+$analytics
+</body>
+</html>

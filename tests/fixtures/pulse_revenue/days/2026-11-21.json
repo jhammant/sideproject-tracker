@@ -1,0 +1,6 @@
+{"day": "2026-11-21",
+ "sites": {"quillmate.example": {"visitors": 21, "views": 65, "errors": 0, "callers": 0, "calls": 0, "source": "edge"},
+           "pailpal.example": {"visitors": 62, "views": 152, "source": "posthog"}},
+ "stars": {"total": 37, "repos": {"fixture-kiln-dial": 37}},
+ "revenue": {"adsense": {"gbp": 8.64, "by_site": {"pailpal.example": 8.64}}, "stripe": {"test_studio": {"gbp": 0}}},
+ "missing": ["PostHog", "AdSense", "Stripe"], "failed": [], "unmeasured": {}}

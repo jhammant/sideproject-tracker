@@ -1,0 +1,18 @@
+{
+ "by_query": {
+  "open_consultation": [
+   {"title": "Sharing kiln space in Clayfen", "link": "/government/consultations/fixture-clayfen-kilns",
+    "description": "A studio proposes a common booking sheet.", "public_timestamp": "2026-04-20T14:00:00Z",
+    "content_store_document_type": "open_consultation", "organisations": [{"title": "Clayfen Sample Office"}]}
+  ],
+  "\"deadline\"": [
+   {"title": "Tile depots must register their racks", "link": "/guidance/fixture-tile-racks",
+    "description": "The example register opens on 12 May 2026.", "public_timestamp": "2026-04-19T09:00:00Z",
+    "content_store_document_type": "guidance", "organisations": [{"acronym": "TSO"}]},
+   {"title": "How the studio shelves were painted", "link": "/news/fixture-studio-shelves",
+    "description": "A short history of the studio.", "content_store_document_type": "news_story"},
+   {"title": "Guide to choosing a tile colour", "link": "/guidance/fixture-tile-colours",
+    "description": "Example colour cards.", "content_store_document_type": "guidance"}
+  ]
+ }
+}

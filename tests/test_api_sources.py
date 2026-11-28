@@ -1,0 +1,321 @@
+"""Sources and collectors (faked: no real collector runs here), the Mac ingest, and static file serving."""
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from test_api_support import client, connect, empty, make_app, sql  # noqa: E402,F401
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import config, db  # noqa: E402
+from app.api import sources as sources_api  # noqa: E402
+from app.logic.util import get_setting  # noqa: E402
+
+
+@pytest.fixture
+def fake_collectors(monkeypatch):
+    """Stands in for app.collectors: two collectors that record their runs the way the real runner does."""
+    calls = []
+
+    def run_collector(name: str) -> dict:
+        calls.append(name)
+        with db.session() as conn:               # the real runner opens its own connection the same way
+            now = db.now()
+            ok = name != "probe"
+            run_id = conn.execute(
+                "INSERT INTO collector_runs(collector, started_at, finished_at, ok, summary, error) VALUES(?,?,?,?,?,?)",
+                (name, now, now, int(ok), "3 day files" if ok else "", "" if ok else "boom")).lastrowid
+            return db.row(conn, "SELECT * FROM collector_runs WHERE id = ?", (run_id,))
+
+    module = types.SimpleNamespace(COLLECTORS={"pulse": None, "probe": None, "custom": None},
+                                   run_collector=run_collector, start_scheduler=lambda: calls.append("scheduler"),
+                                   INTERVALS={"pulse": 600, "probe": 60}, is_running=lambda name: name == "probe")
+    monkeypatch.setattr(sources_api, "collectors_module", lambda: module)
+    module.calls = calls
+    return module
+
+
+@pytest.fixture
+def no_keys(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "POSTHOG_API_KEY", "")
+    monkeypatch.setattr(config, "GITHUB_TOKEN", "")
+    monkeypatch.setattr(config, "PULSE_DIR", tmp_path / "no-pulse")
+    monkeypatch.setattr(config, "LOOM_REGISTRY", tmp_path / "no-loom" / "registry.json")
+
+
+# ---- sources ----
+
+def test_sources_lists_every_collector_with_its_last_run_and_next_due(client, fake_collectors, no_keys):
+    client.post("/api/collect/pulse")
+    client.post("/api/collect/probe")
+
+    data = client.get("/api/sources").json()
+    by_name = {c["name"]: c for c in data["collectors"]}
+
+    assert [c["name"] for c in data["collectors"]] == ["pulse", "loom", "probe", "audit", "github", "posthog", "custom"]
+    assert data["scheduler_on"] is False
+    assert set(by_name["pulse"]) == {"name", "what", "registered", "running", "every_minutes", "last_run", "last_ok_at",
+                                     "next_due"}
+    assert by_name["pulse"]["every_minutes"] == 10                       # the collectors' own schedule wins
+    assert by_name["pulse"]["last_run"]["ok"] is True and by_name["pulse"]["last_run"]["summary"] == "3 day files"
+    assert by_name["pulse"]["last_ok_at"] == by_name["pulse"]["last_run"]["finished_at"]
+    assert by_name["pulse"]["next_due"] > data["now"]
+    assert by_name["probe"]["last_run"]["ok"] is False and by_name["probe"]["last_run"]["error"] == "boom"
+    assert by_name["probe"]["last_ok_at"] is None and by_name["probe"]["running"] is True
+    assert by_name["audit"] == {"name": "audit", "what": by_name["audit"]["what"], "registered": False,
+                                "running": False, "every_minutes": 1440, "last_run": None, "last_ok_at": None,
+                                "next_due": data["now"]}
+    assert by_name["custom"]["every_minutes"] is None and by_name["custom"]["next_due"] is None
+
+
+def test_not_connected_lists_what_is_missing_with_a_command_each(client, fake_collectors, no_keys):
+    sql(client, "INSERT INTO settings(key, value) VALUES('pulse_missing', '[\"PostHog\", \"Stripe\", \"Mystery\"]')")
+
+    missing = {m["key"]: m for m in client.get("/api/sources").json()["not_connected"]}
+
+    assert list(missing) == ["pulse:posthog", "pulse:stripe", "pulse:mystery", "POSTHOG_API_KEY", "GITHUB_TOKEN",
+                             "SP_DISCORD_WEBHOOK", "mac_sync", "SP_PULSE_DIR", "SP_LOOM_REGISTRY"]
+    assert missing["POSTHOG_API_KEY"]["command"] == "edit .env (see .env.example), then restart the app"
+    assert "POSTHOG_API_KEY=<the key>" in missing["POSTHOG_API_KEY"]["why"]
+    assert missing["pulse:posthog"]["command"] == "connect PostHog in the job that writes the daily stats files"
+    assert missing["pulse:stripe"]["command"].startswith("connect Stripe (a restricted read-only key)")
+    assert missing["pulse:mystery"]["label"] == "Mystery"
+    assert all(set(m) == {"key", "label", "why", "command"} and m["command"] for m in missing.values())
+
+
+def test_connected_things_are_not_listed(client, fake_collectors, monkeypatch, tmp_path):
+    (tmp_path / "pulse" / "days").mkdir(parents=True)
+    (tmp_path / "registry.json").write_text("{}")
+    monkeypatch.setattr(config, "POSTHOG_API_KEY", "set")
+    monkeypatch.setattr(config, "GITHUB_TOKEN", "set")
+    monkeypatch.setattr(config, "PULSE_DIR", tmp_path / "pulse")
+    monkeypatch.setattr(config, "LOOM_REGISTRY", tmp_path / "registry.json")
+    monkeypatch.setattr(config, "DISCORD_WEBHOOK", "set")
+    client.post("/api/ingest/mac", json={})                                 # the Mac sync has just run
+
+    assert client.get("/api/sources").json()["not_connected"] == []
+
+
+def test_sources_survives_a_broken_collectors_package(client, monkeypatch, no_keys):
+    def broken():
+        raise ImportError("half written")
+    monkeypatch.setattr(sources_api, "collectors_module", broken)
+
+    data = client.get("/api/sources")
+
+    assert data.status_code == 200
+    assert [c["registered"] for c in data.json()["collectors"]] == [False] * 6
+    assert client.post("/api/collect/pulse").status_code == 404
+
+
+def test_collect_runs_one_collector_now_and_returns_its_row(client, fake_collectors):
+    response = client.post("/api/collect/pulse")
+    row = response.json()
+
+    assert response.status_code == 200
+    assert fake_collectors.calls == ["pulse"]
+    assert row["collector"] == "pulse" and row["ok"] is True and row["summary"] == "3 day files"
+    assert sql(client, "SELECT collector FROM collector_runs") == [{"collector": "pulse"}]   # written to this app's DB
+
+
+def test_collect_unknown_name_is_404(client, fake_collectors):
+    response = client.post("/api/collect/everything")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "no collector called 'everything'"}
+    assert fake_collectors.calls == []
+
+
+def test_the_scheduler_starts_only_when_asked(tmp_path, monkeypatch):
+    started = []
+    module = types.SimpleNamespace(COLLECTORS={}, run_collector=None, start_scheduler=lambda: started.append(1))
+    monkeypatch.setattr("app.main.importlib.import_module", lambda name, package=None: module)
+    off = make_app(tmp_path, seeded=False)
+    on = make_app(tmp_path, seeded=False)
+    on.state.collect = True
+
+    with TestClient(off):
+        pass
+    with TestClient(on):
+        pass
+
+    assert started == [1]
+
+
+def test_each_app_uses_its_own_database_and_hands_config_back(tmp_path):
+    before = config.DB_PATH
+
+    with TestClient(make_app(tmp_path, seeded=False)) as started:
+        inside = config.DB_PATH
+        started.post("/api/projects", json={"name": "Only here"})
+
+    assert inside == tmp_path / "test.db" and inside.exists()
+    assert config.DB_PATH == before
+
+
+# ---- ingest from the Mac ----
+
+PAYLOAD = {
+    "repos": [
+        {"path": "/Users/owner/dev/pailpal/", "name": "pailpal", "remote": "git@github.com:example-user/pailpal.git",
+         "last_commit": "2026-11-18T21:04:00Z", "commits_7d": 6, "commits_30d": 31, "dirty": True},
+        {"path": "/Users/owner/dev/tools/history", "name": "history", "remote": "https://github.com/example-user/chat-ledger.git",
+         "last_commit": "2026-10-01T09:00:00Z", "commits_7d": 0, "commits_30d": 2, "dirty": None},
+        {"path": "/Users/owner/dev/new-thing", "name": "new-thing", "remote": "", "last_commit": None,
+         "commits_7d": 1, "commits_30d": 1, "dirty": False},
+    ],
+    "hlsites": [
+        {"url": "https://pailpal.example/", "title": "PailPal", "kind": "site", "listed": True, "updated": "2026-11-01"},
+        {"url": "https://minigame.example.com", "title": "Mini Game", "kind": "play", "listed": True, "updated": ""},
+        {"url": "https://labs.example/play/snake/", "title": "Snake", "kind": "play", "listed": False, "updated": ""},
+    ],
+    "railway": [{"project": "pailpal", "services": ["web", "worker"]}, {"project": "mystery-api", "services": ["api"]}],
+}
+
+
+def test_ingest_feeds_matched_projects_and_puts_the_rest_in_the_inbox(client):
+    # Act
+    response = client.post("/api/ingest/mac", json=PAYLOAD)
+    result = response.json()
+
+    # Assert: the summary
+    assert response.status_code == 200
+    assert {k: result[k] for k in ("repos", "hlsites", "railway")} == {
+        "repos": {"matched": 2, "discovered": 1}, "hlsites": {"matched": 2, "discovered": 1},
+        "railway": {"matched": 1, "discovered": 1}}
+    assert {(m["kind"], m["project"]) for m in result["matched"]} == {
+        ("local_repo", "pailpal"), ("local_repo", "chat-ledger"), ("hlsite", "pailpal"), ("hlsite", "minigame"),
+        ("railway", "pailpal")}
+    # Assert: commits land on the right projects, as today's numbers from the Mac
+    metrics = sql(client, "SELECT p.slug, pm.metric, pm.value, pm.source, pm.day FROM project_metrics pm "
+                          "JOIN projects p ON p.id = pm.project_id ORDER BY p.slug, pm.metric")
+    assert [(m["slug"], m["metric"], m["value"], m["source"]) for m in metrics] == [
+        ("chat-ledger", "commits", 0.0, "mac"), ("chat-ledger", "commits_30d", 2.0, "mac"),
+        ("pailpal", "commits", 6.0, "mac"), ("pailpal", "commits_30d", 31.0, "mac")]
+    assert {m["day"] for m in metrics} == {db.today()}
+    # Assert: the unmatched are in the inbox, keyed as documented
+    inbox = client.get("/api/inbox").json()["items"]
+    assert [(i["kind"], i["key"], i["label"]) for i in inbox] == [
+        ("hlsite", "https://labs.example/play/snake/", "Snake"),
+        ("local_repo", "/Users/owner/dev/new-thing", "new-thing"),
+        ("railway", "mystery-api", "mystery-api")]
+    assert inbox[1]["detail"]["commits_30d"] == 1 and inbox[2]["detail"]["services"] == ["api"]
+
+
+def test_ingest_fills_in_what_it_learns_and_feeds_last_push(client):
+    client.post("/api/ingest/mac", json=PAYLOAD)
+
+    projects = {p["slug"]: p for p in client.get("/api/projects").json()["projects"]}
+    overview = {p["slug"]: p for p in client.get("/api/overview").json()["projects"]}
+    conn = connect(client)
+    last_commit = get_setting(conn, "mac_last_commit")
+    conn.close()
+
+    assert projects["pailpal"]["local_path"] == "~/dev/pailpal"                    # the owner's value is kept
+    assert projects["chat-ledger"]["local_path"] == "/Users/owner/dev/tools/history"  # was empty: filled in
+    assert last_commit == {"pailpal": "2026-11-18T21:04:00Z", "chat-ledger": "2026-10-01T09:00:00Z"}
+    assert overview["pailpal"]["last_push"] == "2026-11-18T21:04:00Z"
+    assert overview["pailpal"]["days_since_push"] is not None
+
+
+def test_ingest_twice_does_not_duplicate_and_keeps_ignored_things_ignored(client):
+    client.post("/api/ingest/mac", json=PAYLOAD)
+    snake = next(i for i in client.get("/api/inbox").json()["items"] if i["kind"] == "hlsite")
+    client.post(f"/api/inbox/{snake['id']}/ignore")
+
+    client.post("/api/ingest/mac", json=PAYLOAD)
+
+    assert client.get("/api/inbox").json()["counts"] == {"new": 2, "assigned": 0, "ignored": 2}
+    assert sql(client, "SELECT COUNT(*) AS n FROM project_metrics")[0]["n"] == 4
+
+
+def test_ingest_takes_matched_items_out_of_the_inbox(client):
+    client.post("/api/ingest/mac", json={"repos": [PAYLOAD["repos"][2]]})
+    item = client.get("/api/inbox").json()["items"][0]
+    client.post("/api/projects", json={"name": "New Thing", "local_path": "/Users/owner/dev/new-thing"})
+
+    client.post("/api/ingest/mac", json={"repos": [PAYLOAD["repos"][2]]})
+
+    after = client.get("/api/inbox?state=assigned").json()["items"]
+    assert [(i["id"], i["project"]) for i in after] == [(item["id"], "new-thing")]
+
+
+@pytest.mark.parametrize("payload, status", [
+    ({}, 200),
+    ({"repos": [], "hlsites": [], "railway": [], "machine": "ghost"}, 200),      # extra keys are ignored
+    ({"repos": [{"name": "no path"}]}, 422),
+    ({"repos": [{"path": "/x", "commits_7d": -1}]}, 422),
+    ({"repos": "everything"}, 422),
+    ({"hlsites": [{"title": "no url"}]}, 422),
+    ({"railway": [{"services": []}]}, 422),
+])
+def test_ingest_validates_its_input(client, payload, status):
+    response = client.post("/api/ingest/mac", json=payload)
+
+    assert response.status_code == status
+
+
+# ---- static files ----
+
+@pytest.fixture
+def site(tmp_path):
+    app = make_app(tmp_path, seeded=False)
+    static = app.state.static_dir
+    (static / "index.html").write_text("<!doctype html><title>Side Project Tracker</title>")
+    (static / "js").mkdir()
+    (static / "js" / "app.js").write_text("export const ok = true;")
+    (static / "style.css").write_text("body{}")
+    (tmp_path / "secret.txt").write_text("outside the static directory")
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+@pytest.mark.parametrize("path", ["/", "/index.html", "/plan", "/p/pailpal", "/static/"])
+def test_the_console_is_served_for_the_root_and_unknown_paths(site, path):
+    response = site.get(path)
+
+    assert response.status_code == 200
+    assert "<title>Side Project Tracker</title>" in response.text
+    assert response.headers["content-type"].startswith("text/html")
+    assert response.headers["cache-control"] == "no-cache"
+
+
+@pytest.mark.parametrize("path, content_type, text", [
+    ("/js/app.js", "javascript", "export const ok"),
+    ("/static/js/app.js", "javascript", "export const ok"),     # both spellings work
+    ("/style.css", "text/css", "body{}"),
+])
+def test_static_files_are_served_with_their_type(site, path, content_type, text):
+    response = site.get(path)
+
+    assert response.status_code == 200
+    assert content_type in response.headers["content-type"] and text in response.text
+
+
+@pytest.mark.parametrize("path", ["/js/missing.js", "/favicon.ico", "/../secret.txt", "/%2e%2e/secret.txt",
+                                  "/static/../../secret.txt"])
+def test_missing_files_are_404_and_nothing_outside_static_is_served(site, path):
+    response = site.get(path)
+
+    assert response.status_code == 404 or "outside the static directory" not in response.text
+    assert "outside the static directory" not in response.text
+
+
+@pytest.mark.parametrize("method, path", [("get", "/api/nope"), ("post", "/api/nope"), ("get", "/api"),
+                                          ("delete", "/api/projects"), ("get", "/api/tasks/1")])
+def test_unknown_api_paths_are_json_404_or_405_never_the_console(site, method, path):
+    response = getattr(site, method)(path)
+
+    assert response.status_code in (404, 405)
+    assert "detail" in response.json()
+
+
+def test_no_index_yet_is_a_plain_404(empty):
+    response = empty.get("/")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "static/index.html does not exist yet"}

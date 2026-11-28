@@ -1,0 +1,46 @@
+/* The Analytics page (#/analytics) and the Analytics tab of a project. Everything here is prefixed an-;
+   colours, type and spacing come from the variables in app.css. */
+
+/* ---------- ranked tables: a name, one thin bar, its number ---------- */
+.an-ranked .an-bar-cell { width: 32%; min-width: 90px; vertical-align: middle; }
+.an-bar { display: block; height: 8px; min-width: 60px; }
+.an-bar-fill { display: block; height: 100%; min-width: 1px; background: var(--series-a); border-radius: 0 4px 4px 0; }
+/* In a narrow column the name wraps and the bar and numbers keep their width, so no number is ever cut off. */
+.an-ranked.table-compact { table-layout: fixed; }
+.an-ranked.table-compact th:nth-child(2) { width: 22%; }
+.an-ranked.table-compact th:nth-child(3) { width: 84px; }
+.an-ranked.table-compact th:nth-child(n+4) { width: 62px; }
+.an-ranked.table-compact .an-bar-cell { min-width: 0; }
+.an-ranked.table-compact .an-bar { min-width: 0; height: 6px; }
+.an-ranked.table-compact .c-name { min-width: 0; overflow-wrap: anywhere; }
+.an-ranked tr.an-aside th, .an-ranked tr.an-aside td { color: var(--ink-2); }
+.an-wrap { overflow-wrap: anywhere; }
+.an-sites .cut { max-width: 26ch; }
+.an-sites td, .an-sites th { white-space: nowrap; }
+.an-sites .c-name { white-space: normal; }
+
+/* ---------- findings ---------- */
+.an-findings { display: grid; gap: 0; max-width: 110ch; }
+.an-finding { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 4px 14px; padding: 8px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+.an-finding:last-child { border-bottom: 0; }
+.an-finding-body { display: grid; gap: 2px; min-width: 0; }
+.an-finding-body p { overflow-wrap: anywhere; }
+
+/* ---------- layout helpers ---------- */
+.an-sub { margin: 18px 0 6px; color: var(--ink-2); }
+.an-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 4px 32px; }
+.an-two > div { min-width: 0; }
+.an-sources { display: grid; gap: 6px; max-width: 110ch; color: var(--ink-2); }
+.an-sources strong { color: var(--ink); }
+.page-analytics .charts-grid, .an-project .charts-grid { margin-top: 16px; }
+.page-analytics .toplists, .an-project .toplists { margin-bottom: 0; }
+
+@media (max-width: 760px) {
+  .an-finding { grid-template-columns: minmax(0, 1fr); }
+  .an-ranked.table-stack .an-bar-cell { width: auto; }
+  .an-sites td, .an-sites th { white-space: normal; }
+}
+
+@media (forced-colors: active) {
+  .an-bar-fill { background: Highlight; }
+}

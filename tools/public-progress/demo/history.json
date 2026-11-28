@@ -1,0 +1,42 @@
+[
+  {
+    "month": "2026-08",
+    "updated": "2026-08-31",
+    "month_to_date": 1676.0,
+    "projects": {
+      "Folio Press": 795.4,
+      "Tide Table": 420.0,
+      "Stitchbook": 262.6
+    }
+  },
+  {
+    "month": "2026-09",
+    "updated": "2026-09-30",
+    "month_to_date": 2334.25,
+    "projects": {
+      "Folio Press": 1040.0,
+      "Tide Table": 625.5,
+      "Stitchbook": 345.25
+    }
+  },
+  {
+    "month": "2026-10",
+    "updated": "2026-10-31",
+    "month_to_date": 2902.0,
+    "projects": {
+      "Folio Press": 1336.25,
+      "Tide Table": 789.0,
+      "Stitchbook": 412.75
+    }
+  },
+  {
+    "month": "2026-11",
+    "updated": "2026-11-25",
+    "month_to_date": 3365.5,
+    "projects": {
+      "Folio Press": 1668.5,
+      "Tide Table": 981.0,
+      "Stitchbook": 471.25
+    }
+  }
+]

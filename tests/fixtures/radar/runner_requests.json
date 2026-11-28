@@ -1,0 +1,469 @@
+{
+ "about": "Synthetic weekly runner scenario for two studio projects and a seven-day signup trial.",
+ "seeded_signals": [
+  {
+   "source": "gsc",
+   "key": "clayfen-swaps",
+   "title": "clayfen glaze swap dates",
+   "count": 1830,
+   "url": "https://signals.studio.example/swaps",
+   "detail": {
+    "host": "signals.studio.example",
+    "position": 9.6
+   }
+  },
+  {
+   "source": "keyword_planner",
+   "key": "glaze-swaps",
+   "title": "glaze swap dates",
+   "count": 3200,
+   "url": "https://signals.studio.example/keywords",
+   "detail": {
+    "searches_low": 3200,
+    "bid_high": 0.78
+   }
+  },
+  {
+   "source": "hn",
+   "key": "firing-queue",
+   "title": "Is there a tool to call the next kiln slot?",
+   "count": 37,
+   "url": "https://signals.studio.example/queue",
+   "detail": {
+    "points": 37
+   }
+  }
+ ],
+ "test_days": [
+  {
+   "visits": 26,
+   "signups": 1
+  },
+  {
+   "visits": 31,
+   "signups": 2
+  },
+  {
+   "visits": 38,
+   "signups": 1
+  },
+  {
+   "visits": 40,
+   "signups": 2
+  },
+  {
+   "visits": 34,
+   "signups": 2
+  },
+  {
+   "visits": 39,
+   "signups": 3
+  },
+  {
+   "visits": 42,
+   "signups": 4
+  }
+ ],
+ "requests": [
+  {
+   "method": "PUT",
+   "path": "/api/demand/opportunities",
+   "body": {
+    "author": "agent",
+    "run_id": null,
+    "week": "2026-04-20",
+    "opportunities": [
+     {
+      "key": "glaze-swap-dates",
+      "name": "Glaze swap dates",
+      "summary": "List the next glaze swap in each studio.",
+      "who": "Glaze collectors",
+      "why_now": "Three studios have a spring exchange.",
+      "keywords": [
+       "glaze swap dates"
+      ],
+      "wiki_article": "Glaze exchange",
+      "signal_ids": [
+       1,
+       2
+      ],
+      "evidence": [
+       {
+        "title": "clayfen glaze swap dates",
+        "url": "https://signals.studio.example/swaps"
+       },
+       {
+        "title": "glaze swap dates",
+        "url": "https://signals.studio.example/keywords"
+       }
+      ],
+      "parts": {
+       "demand": {
+        "value": 4,
+        "evidence": "Queries for the Clayfen exchange."
+       },
+       "growth": {
+        "value": null,
+        "evidence": ""
+       },
+       "money": {
+        "value": null,
+        "evidence": ""
+       },
+       "weakness": {
+        "value": 3,
+        "evidence": "The calendar ranks on page one."
+       },
+       "test_cost": {
+        "value": 5,
+        "evidence": "One calendar page."
+       },
+       "fit": {
+        "value": 4,
+        "evidence": "The sample catalogue already lists studios."
+       }
+      }
+     },
+     {
+      "key": "kiln-slot-alerts",
+      "name": "Kiln slot alerts",
+      "summary": "Notify the next potter when a firing finishes.",
+      "who": "Kiln stewards",
+      "why_now": "Studios are opening a second queue.",
+      "keywords": [],
+      "wiki_article": "",
+      "signal_ids": [
+       3
+      ],
+      "evidence": [
+       {
+        "title": "Is there a tool to call the next kiln slot?",
+        "url": "https://signals.studio.example/queue"
+       }
+      ],
+      "parts": {
+       "demand": {
+        "value": 3,
+        "evidence": "The queue question received 37 points."
+       },
+       "growth": {
+        "value": null,
+        "evidence": ""
+       },
+       "money": {
+        "value": 4,
+        "evidence": "A steward offered to pay for a trial."
+       },
+       "weakness": {
+        "value": null,
+        "evidence": ""
+       },
+       "test_cost": {
+        "value": 4,
+        "evidence": "One signup form."
+       },
+       "fit": {
+        "value": 0,
+        "evidence": "No kiln roster is available."
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/api/panels",
+   "body": {
+    "subject": "demand:glaze-swap-dates",
+    "project": null,
+    "run_id": null,
+    "question": "How many visitors and paying members might Glaze swap dates attract?",
+    "data_pack": {
+     "opportunity": "Glaze swap dates",
+     "today": "2026-04-21",
+     "who": "Glaze collectors",
+     "need": "List the next glaze swap in each studio.",
+     "evidence": [
+      {
+       "title": "clayfen glaze swap dates",
+       "url": "https://signals.studio.example/swaps"
+      },
+      {
+       "title": "glaze swap dates",
+       "url": "https://signals.studio.example/keywords"
+      }
+     ]
+    },
+    "lines": [
+     {
+      "name": "revenue_month_6_gbp",
+      "about": "Monthly receipts in pounds after six months"
+     },
+     {
+      "name": "visitors_month_6",
+      "about": "Visitors in month six"
+     }
+    ],
+    "views": [
+     {
+      "engine": "test-studio",
+      "model": "test-ochre",
+      "role": "view",
+      "seconds": 1.05,
+      "cost_usd": 0.06,
+      "lines": {
+       "revenue_month_6_gbp": {
+        "low": 6,
+        "expected": 36,
+        "high": 64,
+        "key_assumption": "The display reaches all studio members.",
+        "would_change_mind": "Signups come from only one studio."
+       },
+       "visitors_month_6": {
+        "low": 12,
+        "expected": 72,
+        "high": 128,
+        "key_assumption": "The display reaches all studio members.",
+        "would_change_mind": "Signups come from only one studio."
+       }
+      }
+     },
+     {
+      "engine": "test-studio",
+      "model": "test-cobalt",
+      "role": "view",
+      "seconds": 1.4,
+      "cost_usd": 0.08,
+      "lines": {
+       "revenue_month_6_gbp": {
+        "low": 6,
+        "expected": 48,
+        "high": 64,
+        "key_assumption": "The display reaches all studio members.",
+        "would_change_mind": "Signups come from only one studio."
+       },
+       "visitors_month_6": {
+        "low": 12,
+        "expected": 96,
+        "high": 128,
+        "key_assumption": "The display reaches all studio members.",
+        "would_change_mind": "Signups come from only one studio."
+       }
+      }
+     },
+     {
+      "engine": "test-studio",
+      "model": "test-chalk",
+      "role": "premortem",
+      "seconds": 0.35,
+      "cost_usd": 0.02,
+      "lines": {
+       "revenue_month_6_gbp": {
+        "low": 6,
+        "expected": 12,
+        "high": 64,
+        "key_assumption": "The display reaches all studio members.",
+        "would_change_mind": "Signups come from only one studio."
+       },
+       "visitors_month_6": {
+        "low": 12,
+        "expected": 24,
+        "high": 128,
+        "key_assumption": "The display reaches all studio members.",
+        "would_change_mind": "Signups come from only one studio."
+       }
+      },
+      "why_it_failed": "The studio moved its noticeboard."
+     }
+    ],
+    "combined": {
+     "revenue_month_6_gbp": {
+      "views": 2,
+      "floor": 6,
+      "low": 36,
+      "median": 42,
+      "high": 48,
+      "ceiling": 64,
+      "spread": 1.333,
+      "disagree": false
+     },
+     "visitors_month_6": {
+      "views": 2,
+      "floor": 12,
+      "low": 72,
+      "median": 84,
+      "high": 96,
+      "ceiling": 128,
+      "spread": 1.333,
+      "disagree": false
+     }
+    },
+    "diversity": "low",
+    "cost_usd": 0.16,
+    "skipped": [],
+    "dropped": [],
+    "unpriced": []
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/api/demand/opportunities/1/panel",
+   "body": {
+    "panel_id": 1
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/api/panels",
+   "body": {
+    "subject": "demand:kiln-slot-alerts",
+    "project": null,
+    "run_id": null,
+    "question": "How many visitors and paying members might Kiln slot alerts attract?",
+    "data_pack": {
+     "opportunity": "Kiln slot alerts",
+     "today": "2026-04-21",
+     "who": "Kiln stewards",
+     "need": "Notify the next potter when a firing finishes.",
+     "evidence": [
+      {
+       "title": "Is there a tool to call the next kiln slot?",
+       "url": "https://signals.studio.example/queue"
+      }
+     ]
+    },
+    "lines": [
+     {
+      "name": "revenue_month_6_gbp",
+      "about": "Monthly receipts in pounds after six months"
+     },
+     {
+      "name": "visitors_month_6",
+      "about": "Visitors in month six"
+     }
+    ],
+    "views": [
+     {
+      "engine": "test-studio",
+      "model": "test-ochre",
+      "role": "view",
+      "seconds": 1.05,
+      "cost_usd": 0.06,
+      "lines": {
+       "revenue_month_6_gbp": {
+        "low": 12,
+        "expected": 72,
+        "high": 128,
+        "key_assumption": "The display reaches all studio members.",
+        "would_change_mind": "Signups come from only one studio."
+       },
+       "visitors_month_6": {
+        "low": 18,
+        "expected": 108,
+        "high": 192,
+        "key_assumption": "The display reaches all studio members.",
+        "would_change_mind": "Signups come from only one studio."
+       }
+      }
+     },
+     {
+      "engine": "test-studio",
+      "model": "test-cobalt",
+      "role": "view",
+      "seconds": 1.4,
+      "cost_usd": 0.08,
+      "lines": {
+       "revenue_month_6_gbp": {
+        "low": 12,
+        "expected": 96,
+        "high": 128,
+        "key_assumption": "The display reaches all studio members.",
+        "would_change_mind": "Signups come from only one studio."
+       },
+       "visitors_month_6": {
+        "low": 18,
+        "expected": 144,
+        "high": 192,
+        "key_assumption": "The display reaches all studio members.",
+        "would_change_mind": "Signups come from only one studio."
+       }
+      }
+     },
+     {
+      "engine": "test-studio",
+      "model": "test-chalk",
+      "role": "premortem",
+      "seconds": 0.35,
+      "cost_usd": 0.02,
+      "lines": {
+       "revenue_month_6_gbp": {
+        "low": 12,
+        "expected": 24,
+        "high": 128,
+        "key_assumption": "The display reaches all studio members.",
+        "would_change_mind": "Signups come from only one studio."
+       },
+       "visitors_month_6": {
+        "low": 18,
+        "expected": 36,
+        "high": 192,
+        "key_assumption": "The display reaches all studio members.",
+        "would_change_mind": "Signups come from only one studio."
+       }
+      },
+      "why_it_failed": "The studio moved its noticeboard."
+     }
+    ],
+    "combined": {
+     "revenue_month_6_gbp": {
+      "views": 2,
+      "floor": 12,
+      "low": 72,
+      "median": 84,
+      "high": 96,
+      "ceiling": 128,
+      "spread": 1.333,
+      "disagree": false
+     },
+     "visitors_month_6": {
+      "views": 2,
+      "floor": 18,
+      "low": 108,
+      "median": 126,
+      "high": 144,
+      "ceiling": 192,
+      "spread": 1.333,
+      "disagree": false
+     }
+    },
+    "diversity": "low",
+    "cost_usd": 0.16,
+    "skipped": [],
+    "dropped": [],
+    "unpriced": []
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/api/demand/opportunities/2/panel",
+   "body": {
+    "panel_id": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/api/demand/tests/1/review",
+   "body": {
+    "author": "agent",
+    "run_id": null,
+    "visits": 250,
+    "signups": 15,
+    "preorders": null,
+    "cost_gbp": null,
+    "verdict": "build",
+    "why": "Fifteen of 250 visitors joined the swap list (6%)."
+   }
+  }
+ ]
+}

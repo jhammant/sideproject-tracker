@@ -1,0 +1,259 @@
+{
+ "version": 1,
+ "apps": {
+  "test-swatch-wall": {
+   "name": "test-swatch-wall",
+   "target": "local",
+   "runtime": "static",
+   "access": "public",
+   "hostname": [
+    "swatches.studio.example"
+   ],
+   "status": "running",
+   "public_url": "https://test-swatch-wall.loom.home.example",
+   "sleep": null,
+   "deployed_at": "2025-02-05T10:15:00+00:00",
+   "created_at": "2025-02-01T08:30:00+00:00",
+   "updated_at": "2025-02-08T13:45:00+00:00",
+   "contract": {
+    "manifest_version": 1,
+    "metadata": {
+     "description": "Colour samples arranged by firing temperature.",
+     "tags": [
+      "swatches"
+     ],
+     "owner": "sample-colour-team"
+    },
+    "health": {
+     "path": "/healthz"
+    },
+    "health_status": "unknown"
+   }
+  },
+  "test-wheel-laps": {
+   "name": "test-wheel-laps",
+   "target": "local",
+   "runtime": "docker",
+   "access": "public",
+   "hostname": [
+    "wheel.studio.example"
+   ],
+   "status": "running",
+   "public_url": "https://test-wheel-laps.loom.home.example",
+   "sleep": null,
+   "deployed_at": "2025-02-06T10:15:00+00:00",
+   "created_at": "2025-02-02T08:30:00+00:00",
+   "updated_at": "2025-02-09T13:45:00+00:00",
+   "contract": {
+    "manifest_version": 2,
+    "metadata": {
+     "description": "Practice timer for toy pottery wheels.",
+     "tags": [
+      "practice"
+     ],
+     "owner": "sample-wheel-team"
+    },
+    "health": {
+     "path": "/health"
+    },
+    "health_status": "unknown"
+   }
+  },
+  "glazefolio": {
+   "name": "glazefolio",
+   "target": "external",
+   "runtime": "compose",
+   "access": "public",
+   "status": "running",
+   "public_url": "https://glazefolio.example",
+   "purpose": "Index of sample glaze cards.",
+   "created_at": "2025-02-03T08:30:00+00:00",
+   "updated_at": "2025-02-10T13:45:00+00:00",
+   "contract": {
+    "health_status": "ok"
+   }
+  },
+  "tilebarter": {
+   "name": "tilebarter",
+   "target": "external",
+   "runtime": "compose",
+   "access": "public",
+   "status": "running",
+   "public_url": "https://www.tilebarter.example",
+   "purpose": "Catalogue of tiles offered for exchange.",
+   "created_at": "2025-02-04T08:30:00+00:00",
+   "updated_at": "2025-02-11T13:45:00+00:00",
+   "contract": {
+    "health_status": "ok"
+   }
+  },
+  "test-slip-board": {
+   "name": "test-slip-board",
+   "target": "local",
+   "runtime": "docker",
+   "access": "public",
+   "hostname": [
+    "slipchart.example",
+    "www.slipchart.example"
+   ],
+   "status": "running",
+   "public_url": "https://test-slip-board.loom.home.example",
+   "sleep": null,
+   "deployed_at": "2025-02-09T10:15:00+00:00",
+   "created_at": "2025-02-05T08:30:00+00:00",
+   "updated_at": "2025-02-12T13:45:00+00:00",
+   "contract": {
+    "manifest_version": 2,
+    "metadata": {
+     "description": "Mixing chart for coloured slip.",
+     "tags": [
+      "recipes"
+     ],
+     "owner": "sample-mixing-team"
+    },
+    "health": {
+     "path": "/healthz"
+    },
+    "health_status": "unknown"
+   }
+  },
+  "test-mould-desk": {
+   "name": "test-mould-desk",
+   "target": "local",
+   "runtime": "docker",
+   "access": "gated",
+   "hostname": null,
+   "status": "running",
+   "public_url": "https://test-mould-desk.loom.home.example",
+   "sleep": null,
+   "deployed_at": "2025-02-10T10:15:00+00:00",
+   "created_at": "2025-02-06T08:30:00+00:00",
+   "updated_at": "2025-02-13T13:45:00+00:00",
+   "contract": {
+    "manifest_version": 2,
+    "metadata": {
+     "description": "Lending desk for plaster moulds.",
+     "tags": [
+      "loans"
+     ],
+     "owner": "sample-loan-team"
+    },
+    "health": {
+     "path": "/health"
+    },
+    "health_status": "unknown"
+   }
+  },
+  "test-kiln-rota": {
+   "name": "test-kiln-rota",
+   "target": "local",
+   "runtime": "docker",
+   "access": "gated",
+   "hostname": [
+    "kilnroster.example"
+   ],
+   "status": "running",
+   "public_url": "https://test-kiln-rota.loom.home.example",
+   "sleep": null,
+   "deployed_at": "2025-02-11T10:15:00+00:00",
+   "created_at": "2025-02-07T08:30:00+00:00",
+   "updated_at": "2025-02-14T13:45:00+00:00",
+   "contract": {
+    "manifest_version": 2,
+    "metadata": {
+     "description": "Work rota for the pretend firing crew.",
+     "tags": [
+      "shifts"
+     ],
+     "owner": "sample-kiln-team"
+    },
+    "health": {
+     "path": "/healthz"
+    },
+    "health_status": "unknown"
+   }
+  },
+  "test-cone-bell": {
+   "name": "test-cone-bell",
+   "target": "local",
+   "runtime": "docker",
+   "access": "internal",
+   "hostname": [
+    "test-cone-bell.loom.home.example"
+   ],
+   "status": "running",
+   "public_url": "https://test-cone-bell.loom.home.example",
+   "sleep": null,
+   "deployed_at": "2025-02-12T10:15:00+00:00",
+   "created_at": "2025-02-08T08:30:00+00:00",
+   "updated_at": "2025-02-15T13:45:00+00:00",
+   "contract": {
+    "manifest_version": 2,
+    "metadata": {
+     "description": "Simulates a kiln alarm during practice.",
+     "tags": [
+      "alarms"
+     ],
+     "owner": "sample-cone-team"
+    },
+    "health": {
+     "path": "/health"
+    },
+    "health_status": "unknown"
+   }
+  },
+  "test-clay-cards": {
+   "name": "test-clay-cards",
+   "target": "local",
+   "runtime": "docker",
+   "access": "private",
+   "hostname": null,
+   "status": "running",
+   "public_url": null,
+   "sleep": null,
+   "deployed_at": "2025-02-13T10:15:00+00:00",
+   "created_at": "2025-02-09T08:30:00+00:00",
+   "updated_at": "2025-02-16T13:45:00+00:00",
+   "contract": {
+    "manifest_version": 2,
+    "metadata": {
+     "description": "Practice cards for mixing clay bodies.",
+     "tags": [
+      "cards"
+     ],
+     "owner": "sample-card-team"
+    },
+    "health": {
+     "path": "/healthz"
+    },
+    "health_status": "unknown"
+   }
+  },
+  "test-wax-clock": {
+   "name": "test-wax-clock",
+   "target": "local",
+   "runtime": "node",
+   "access": "public",
+   "status": "asleep",
+   "public_url": "https://test-wax-clock.loom.home.example",
+   "sleep": "auto",
+   "asleep": true,
+   "created_at": "2025-02-10T08:30:00+00:00",
+   "updated_at": "2025-02-17T13:45:00+00:00",
+   "contract": {
+    "manifest_version": 2,
+    "metadata": {
+     "description": "A wax drying timer that sleeps between workshops.",
+     "tags": [
+      "timers"
+     ],
+     "owner": "sample-wax-team"
+    },
+    "health": {
+     "path": "/health"
+    },
+    "health_status": "unknown"
+   }
+  }
+ }
+}

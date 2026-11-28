@@ -1,0 +1,205 @@
+{
+ "projects": [
+  {
+   "slug": "kettlewatch",
+   "name": "KettleWatch",
+   "kind": "product",
+   "category": "Everyday utilities",
+   "status": "live",
+   "tagline": "Reminds you when the descaler is due",
+   "description": "Made-up demo project. A reminder service for kettle and coffee machine descaling, with a paid plan for offices.",
+   "url": "https://kettlewatch.example",
+   "repo": "demo-user/kettlewatch",
+   "hosting": "railway",
+   "revenue_model": "subscriptions",
+   "priority": 1,
+   "tags": [
+    "demo",
+    "household"
+   ],
+   "hosts": [
+    "kettlewatch.example"
+   ],
+   "costs": [
+    {
+     "item": "kettlewatch.example domain",
+     "amount_gbp": 12,
+     "period": "year",
+     "renews_on": "2027-03-01"
+    },
+    {
+     "item": "Railway service",
+     "amount_gbp": 5,
+     "period": "month"
+    }
+   ]
+  },
+  {
+   "slug": "puddle-planner",
+   "name": "Puddle Planner",
+   "kind": "site",
+   "category": "Everyday utilities",
+   "status": "live",
+   "tagline": "Will the walk to school be wet?",
+   "description": "Made-up demo project. A rain-by-the-hour page for school runs, earning from ads.",
+   "url": "https://puddleplanner.example",
+   "repo": "demo-user/puddle-planner",
+   "hosting": "self-hosted",
+   "revenue_model": "ads",
+   "priority": 2,
+   "tags": [
+    "demo",
+    "weather"
+   ],
+   "hosts": [
+    "puddleplanner.example"
+   ],
+   "costs": [
+    {
+     "item": "puddleplanner.example domain",
+     "amount_gbp": 10,
+     "period": "year",
+     "renews_on": "2027-01-15"
+    }
+   ]
+  },
+  {
+   "slug": "invoice-otter",
+   "name": "Invoice Otter",
+   "kind": "product",
+   "category": "Business tools",
+   "status": "live",
+   "tagline": "Invoices for people who hate invoices",
+   "description": "Made-up demo project. A one-page invoice maker for freelancers with a one-off lifetime price.",
+   "url": "https://invoiceotter.example",
+   "repo": "demo-user/invoice-otter",
+   "hosting": "vercel",
+   "revenue_model": "one-off",
+   "priority": 1,
+   "tags": [
+    "demo",
+    "freelance"
+   ],
+   "hosts": [
+    "invoiceotter.example"
+   ],
+   "costs": [
+    {
+     "item": "Email sending",
+     "amount_gbp": 8,
+     "period": "month"
+    }
+   ]
+  },
+  {
+   "slug": "tidepool-api",
+   "name": "Tidepool API",
+   "kind": "api",
+   "category": "Business tools",
+   "status": "live",
+   "tagline": "Tide times as JSON",
+   "description": "Made-up demo project. A small paid API for tide times around a fictional coastline.",
+   "url": "https://api.tidepool.example",
+   "repo": "demo-user/tidepool-api",
+   "hosting": "railway",
+   "revenue_model": "subscriptions",
+   "priority": 2,
+   "tags": [
+    "demo",
+    "api"
+   ],
+   "hosts": [
+    "api.tidepool.example"
+   ],
+   "costs": []
+  },
+  {
+   "slug": "pebble-quest",
+   "name": "Pebble Quest",
+   "kind": "game",
+   "category": "Games and kids",
+   "status": "live",
+   "tagline": "A tiny puzzle game about stacking pebbles",
+   "description": "Made-up demo project. A browser puzzle game; free, with a tip jar.",
+   "url": "https://pebblequest.example",
+   "repo": "demo-user/pebble-quest",
+   "hosting": "github",
+   "revenue_model": "none",
+   "priority": 3,
+   "tags": [
+    "demo",
+    "game"
+   ],
+   "hosts": [
+    "pebblequest.example"
+   ],
+   "costs": []
+  },
+  {
+   "slug": "lintel",
+   "name": "Lintel",
+   "kind": "oss",
+   "category": "Developer tools",
+   "status": "live",
+   "tagline": "A linter for commit messages",
+   "description": "Made-up demo project. An open-source command-line tool.",
+   "url": "https://github.com/demo-user/lintel",
+   "repo": "demo-user/lintel",
+   "hosting": "none",
+   "revenue_model": "none",
+   "priority": 4,
+   "tags": [
+    "demo",
+    "oss"
+   ],
+   "hosts": [],
+   "costs": []
+  },
+  {
+   "slug": "recipe-radar",
+   "name": "Recipe Radar",
+   "kind": "product",
+   "category": "Everyday utilities",
+   "status": "building",
+   "tagline": "What can I cook with what is in the fridge?",
+   "description": "Made-up demo project. Being built: a fridge-photo to recipe list app.",
+   "url": "",
+   "repo": "demo-user/recipe-radar",
+   "hosting": "",
+   "revenue_model": "subscriptions",
+   "priority": 2,
+   "tags": [
+    "demo"
+   ],
+   "hosts": [],
+   "costs": []
+  },
+  {
+   "slug": "shed-swap",
+   "name": "Shed Swap",
+   "kind": "idea",
+   "category": "Everyday utilities",
+   "status": "idea",
+   "tagline": "Lend your neighbours the tools in your shed",
+   "description": "Made-up demo project. An idea, not started.",
+   "url": "",
+   "repo": "",
+   "hosting": "",
+   "revenue_model": "",
+   "priority": 4,
+   "tags": [
+    "demo"
+   ],
+   "hosts": [],
+   "costs": [],
+   "agent_mode": "off"
+  }
+ ],
+ "ignore": [
+  {
+   "kind": "host",
+   "key": "status.kettlewatch.example",
+   "why": "a status page, not a project"
+  }
+ ]
+}

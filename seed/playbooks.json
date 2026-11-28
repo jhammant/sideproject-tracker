@@ -1,0 +1,910 @@
+{
+ "patterns": [
+  {
+   "key": "https",
+   "label": "HTTPS",
+   "group": "Basics",
+   "auto": true,
+   "applies_to": [
+    "product",
+    "site",
+    "game",
+    "tool",
+    "api"
+   ],
+   "why": "Browsers, search engines, Stripe and AdSense all expect a valid certificate, and a lapsed one takes the site down.",
+   "how": "Every host must answer on https with a valid certificate and send http to https with a 301. A reverse proxy such as Traefik or Caddy issues and renews Let's Encrypt certificates on its own. S3 sites use an ACM certificate on CloudFront. On GitHub Pages tick Settings > Pages > Enforce HTTPS. Railway issues one when the custom domain is added. Check with `curl -sI http://HOST/` (expect 301 to https) and watch the certificate days on the project's Health tab; under 14 days shows in the attention list."
+  },
+  {
+   "key": "analytics",
+   "label": "Analytics",
+   "group": "Basics",
+   "auto": true,
+   "applies_to": [
+    "product",
+    "site",
+    "game",
+    "tool"
+   ],
+   "why": "A project with no visitor count cannot have a baseline, so no experiment on it can be judged.",
+   "how": "Add your analytics script (for example a cookieless PostHog loader shared by every site, named in SP_SHARED_LOADER) to the head of the base layout. If the app sends a Content-Security-Policy, allow the loader's host, https://eu.i.posthog.com and https://eu-assets.i.posthog.com in script-src and connect-src. In an open-source repo make it an opt-in setting so other people's copies do not report to the owner. Leave it off gated or private apps, pages whose URLs carry tokens, and projects whose README promises no analytics until the owner says otherwise; those are counted from the server's edge logs instead. Check in an ordinary browser, not headless."
+  },
+  {
+   "key": "favicon",
+   "label": "Favicon",
+   "group": "Basics",
+   "auto": true,
+   "applies_to": [
+    "product",
+    "site",
+    "game",
+    "tool"
+   ],
+   "why": "Google shows the favicon beside every mobile result and browsers show it on every tab; a missing one looks unfinished.",
+   "how": "Put `<link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\">` in the head, keep a 48x48 or larger `/favicon.ico` as the fallback and add `<link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\">` (180x180). The icon must be square, crawlable (not blocked in robots.txt) and the same on every page."
+  },
+  {
+   "key": "legal_pages",
+   "label": "Privacy and terms",
+   "group": "Basics",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "site",
+    "game",
+    "tool"
+   ],
+   "why": "AdSense, Stripe, the App Store and Google sign-in review all look for a privacy policy and terms before they approve a site.",
+   "how": "Publish /privacy and /terms and link both in the footer of every page. Name the operator (your company, if you trade through one), a contact address, what is collected (cookieless page views in PostHog, plus whatever the product stores), who processes payments, and how to delete an account. Start from the pages on namenursery.example or kerbkeeper.example. The owner reads the first version of any new legal text before it ships. Set this to yes with the two URLs as evidence."
+  },
+  {
+   "key": "conversion_tracking",
+   "label": "Conversion event",
+   "group": "Basics",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "game",
+    "tool"
+   ],
+   "why": "Page views say how many came; only a named event at the moment of value says whether the product worked for them.",
+   "how": "Pick the one action that means the project did its job (a lookup that found a bin day, a finished race, an analysis run, a checkout started, a payment). Send it from the page with `window.posthog && posthog.capture('lookup_succeeded', {council: '...'})`; the shared loader exposes `window.posthog`. Never put names, addresses or free text in event properties. Record payments from the server when the Stripe webhook arrives, not from the thank-you page. Evidence is the event name and the PostHog insight URL."
+  },
+  {
+   "key": "domain_renewal",
+   "label": "Domain renewal",
+   "group": "Basics",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "site",
+    "game",
+    "api"
+   ],
+   "why": "A domain that lapses takes the site, its email and every link to it away in one go.",
+   "how": "For each registered domain: turn on auto-renew at the registrar (Route 53 Domains or name.com), check the card on file, and add a cost row on the project's Settings tab with the yearly price and `renews_on`, so the attention list warns 30 days ahead. A subdomain rides on its parent domain: mark it n/a. Only the owner can read the registrar's renewal dates and prices."
+  },
+  {
+   "key": "readme_quality",
+   "label": "README quality",
+   "group": "Basics",
+   "auto": false,
+   "applies_to": [
+    "oss"
+   ],
+   "why": "The README is the landing page of a repository: most visitors decide in the first screen whether to star, try or leave.",
+   "how": "The first screen holds, in this order: one sentence saying what it does and for whom, a screenshot or a 30-second GIF of it working, the one-line install, and a quick start that works by copy and paste. After that: how it works, limits, privacy, licence. Cut anything above the install line that is not one of those. Check that the GitHub description matches the first sentence. The /ship-polish skill does this pass. Set yes when a stranger could install and run it from the first screen alone."
+  },
+  {
+   "key": "github_topics",
+   "label": "GitHub topics",
+   "group": "Basics",
+   "auto": false,
+   "applies_to": [
+    "oss"
+   ],
+   "why": "Topics put a repository on github.com/topics pages and in topic search, which is how people browse for tools of a kind.",
+   "how": "`gh repo edit example-user/NAME --add-topic mcp --add-topic claude-code` (up to 20, lowercase, hyphenated). Use five to eight: what it is (cli, mcp-server, macos, claude-code-skill), what it is for, and the main technology. In the same pass set the description and website: `gh repo edit example-user/NAME --description \"...\" --homepage \"https://...\"`. Check with `gh repo view example-user/NAME --json repositoryTopics,description,homepageUrl`."
+  },
+  {
+   "key": "demo_link",
+   "label": "Demo link",
+   "group": "Basics",
+   "auto": false,
+   "applies_to": [
+    "oss"
+   ],
+   "why": "People try a link before they clone a repository, and a repository with a live demo is far easier to share.",
+   "how": "Fill the repository's Website field with something a visitor can use at once: a GitHub Pages or static-site demo for anything that runs in a browser, a hosted sample report for a tool that produces one, or the anchor of a GIF in the README for a Mac or iOS app that cannot be hosted. Put the same link in the first screen of the README as \"Try it\". A demo page of the owner's own carries the a.js tag so its visits are counted."
+  },
+  {
+   "key": "license",
+   "label": "Licence",
+   "group": "Basics",
+   "auto": false,
+   "applies_to": [
+    "oss"
+   ],
+   "why": "With no licence file nobody may legally reuse the code, and GitHub, package registries and awesome lists treat the repository as closed.",
+   "how": "Add a LICENSE file at the repository root that GitHub recognises (check with `gh repo view example-user/NAME --json licenseInfo`). MIT is the default. Consider Apache-2.0 where patents matter. The agent proposes a licence and waits for the owner's approval. Data and written reports need their own line (for example CC BY 4.0)."
+  },
+  {
+   "key": "api_docs",
+   "label": "API docs",
+   "group": "Basics",
+   "auto": false,
+   "applies_to": [
+    "api"
+   ],
+   "why": "An API with a bare 404 at its root looks dead to people, to search engines and to this site's uptime probe.",
+   "how": "Serve a human page at / that says what the API does, shows one working `curl` call, the limits, the licence of the data and who to contact. Publish the schema (/openapi.json and /docs come free with FastAPI). For an MCP server show the connector URL and the one-line add command (`claude mcp add --transport http NAME https://HOST/mcp`). Link the repository."
+  },
+  {
+   "key": "sitemap",
+   "label": "Sitemap",
+   "group": "Search",
+   "auto": true,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "The sitemap is how Google and Bing learn which pages exist and which changed; without one they find only what is linked.",
+   "how": "Serve /sitemap.xml listing only canonical, indexable pages that answer 200, each with a true `<lastmod>`. One file holds at most 50,000 URLs or 50 MB; above that use a sitemap index. Name it in robots.txt with a `Sitemap: https://HOST/sitemap.xml` line and submit it once in Google Search Console and Bing Webmaster Tools. Generate it in the build or deploy step so it cannot go stale, and make the deploy fail when it is missing. On S3 and CloudFront a missing file answers 403, not 404, so upload a real one."
+  },
+  {
+   "key": "robots",
+   "label": "robots.txt",
+   "group": "Search",
+   "auto": true,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "Crawlers read robots.txt first; a missing file is harmless but a wrong one can remove a whole site from search.",
+   "how": "Serve /robots.txt as plain text: `User-agent: *`, `Allow: /`, a `Disallow:` line for each private path (/api/, /admin, /dashboard) and the `Sitemap:` line. Never `Disallow: /` on a live site. robots.txt stops crawling, not indexing: to keep a page out of search use a noindex meta tag and leave it crawlable. A single-page app must not answer /robots.txt with its HTML shell."
+  },
+  {
+   "key": "indexable",
+   "label": "Indexable",
+   "group": "Search",
+   "auto": true,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "One stray noindex tag keeps a page out of every search engine however good it is.",
+   "how": "Pages meant to rank carry no `<meta name=\"robots\" content=\"noindex\">` and no `X-Robots-Tag: noindex` header. Preview hosts and copies (a *.up.railway.app host, an old subdomain of a site that moved) should be noindex or redirect to the real host. Check a URL in Search Console with URL Inspection. Where noindex is deliberate (thin country pages on pailpal-world.example), set the manual state to yes and say why in the note."
+  },
+  {
+   "key": "meta_description",
+   "label": "Title and description",
+   "group": "Search",
+   "auto": true,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "The title and description are the advert for the page in every search result and link preview.",
+   "how": "Each indexable page gets its own `<title>` (under about 60 characters, the searched words first, the brand last) and `<meta name=\"description\">` (120 to 160 characters saying what the visitor gets). Write them for the query the page answers, not for the product name. Google rewrites weak ones, so read what it shows in Search Console's Performance report and fix the pages with many impressions and few clicks first."
+  },
+  {
+   "key": "og_image",
+   "label": "Share image",
+   "group": "Search",
+   "auto": true,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "When a link is pasted into WhatsApp, LinkedIn, Slack or Discord the share image is most of what people see.",
+   "how": "Add `og:title`, `og:description`, `og:url` and `og:image` (1200x630 PNG or JPG, absolute https URL) plus `<meta name=\"twitter:card\" content=\"summary_large_image\">`. Use a real screenshot or result, not a logo on a plain background. Check with LinkedIn's Post Inspector (https://www.linkedin.com/post-inspector/) and by pasting the link into a chat."
+  },
+  {
+   "key": "canonical",
+   "label": "Canonical URL",
+   "group": "Search",
+   "auto": true,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "When the same page answers at several addresses, the canonical tag tells search engines which one to rank.",
+   "how": "Every indexable page carries `<link rel=\"canonical\" href=\"https://HOST/path\">`: absolute, pointing at itself, on one host form (www or bare, with a 301 from the other). Copies on other hosts point at the main one. Check that the sitemap, the canonical tags and the redirects all agree on the same host (shedwise.example serves the bare domain while its robots.txt names www)."
+  },
+  {
+   "key": "structured_data",
+   "label": "Structured data",
+   "group": "Search",
+   "auto": true,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "JSON-LD lets Google show richer results and tells AI search tools plainly what the page is.",
+   "how": "Add `<script type=\"application/ld+json\">` to the head. Home page: `WebSite` and `Organization`. An app or tool: `SoftwareApplication` with `offers` (price and currency). A game: `VideoGame`. A FAQ: `FAQPage`. A place with opening hours: `LocalBusiness` or a subtype with `openingHoursSpecification`. Nested pages: `BreadcrumbList`. Only mark up what is visible on the page. Test at https://search.google.com/test/rich-results and https://validator.schema.org/."
+  },
+  {
+   "key": "google_search_console",
+   "label": "Google Search Console",
+   "group": "Search",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "Search Console is the only place Google says what it indexed, what it refused and which searches show the site.",
+   "how": "https://search.google.com/search-console > Add property > Domain. A Domain property is verified by one DNS TXT record (`google-site-verification=...`) at the top of the domain and covers every subdomain, so one property for a shared parent domain covers every project on a subdomain of it. Never delete that TXT record. Then: Sitemaps > submit the sitemap URL; URL Inspection > Request indexing for the few pages that matter most (there is a small daily quota); read Pages for \"Crawled - currently not indexed\" and Performance for queries. The data settles two to three days late, so compare equal, complete weeks. Evidence is the property name and the date the sitemap was accepted."
+  },
+  {
+   "key": "bing_webmaster",
+   "label": "Bing Webmaster Tools",
+   "group": "Search",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "Bing's index also feeds DuckDuckGo, Yahoo, Ecosia and Copilot; on some sites Bing sends more visitors than Google.",
+   "how": "https://www.bing.com/webmasters > sign in > Import from Google Search Console, which brings every verified site and its sitemaps across in one step. Otherwise add the site and verify with the BingSiteAuth.xml file, the `msvalidate.01` meta tag or a CNAME record. Submit the sitemap, then use URL Submission for new pages. Read Search Performance and Backlinks monthly."
+  },
+  {
+   "key": "indexnow",
+   "label": "IndexNow",
+   "group": "Search",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "IndexNow tells Bing, Yandex, Naver, Seznam and Yep about a new or changed page within minutes instead of waiting for a crawl.",
+   "how": "1) Make a key of 8 to 128 characters (letters, digits, dashes). 2) Serve it at https://HOST/KEY.txt with the key as the only content; the key is public by design. 3) When pages are published, changed or removed, POST to https://api.indexnow.org/indexnow with JSON `{\"host\": \"HOST\", \"key\": \"KEY\", \"keyLocation\": \"https://HOST/KEY.txt\", \"urlList\": [\"https://HOST/page\"]}` (up to 10,000 URLs a call), or GET `https://api.indexnow.org/indexnow?url=URL&key=KEY` for one. 200 or 202 means accepted. Put the call in the deploy script and send only URLs that really changed. Google does not take part: it relies on the sitemap."
+  },
+  {
+   "key": "other_search_engines",
+   "label": "Other search engines",
+   "group": "Search",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "site"
+   ],
+   "why": "Past Google and Bing, the remaining engines matter only for the countries they serve, and most take their results from those two anyway.",
+   "how": "Google plus Bing covers nearly all English-language search: DuckDuckGo, Yahoo and Ecosia show Bing results, Startpage shows Google's, and none of them has anything to submit to. Brave Search keeps its own index and has no submission tool; it finds pages from links. Add these only when the project targets the country: Yandex Webmaster (https://webmaster.yandex.com) for Russia and Turkey, Naver Search Advisor (https://searchadvisor.naver.com) for Korea, Seznam for Czechia (reached through IndexNow), Baidu (https://ziyuan.baidu.com, needs a Chinese phone number) for China. A site in several languages or countries also needs `hreflang` links between the versions. Mark n/a for a UK-only or English-only project."
+  },
+  {
+   "key": "ai_search",
+   "label": "AI search access",
+   "group": "Search",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "ChatGPT, Perplexity, Copilot and Claude now answer questions with links, and they can only cite pages their crawlers may read.",
+   "how": "Check robots.txt does not block `OAI-SearchBot` and `ChatGPT-User` (ChatGPT search), `PerplexityBot`, `Claude-SearchBot` and `Claude-User`, or `bingbot` (Copilot). Google's AI answers use the normal Google index. Blocking the training crawlers (`GPTBot`, `ClaudeBot`, `Google-Extended`) is a separate choice and does not affect search. These crawlers mostly do not run JavaScript, so the answer must be in the HTML the server sends. State facts plainly with their source and date. Measure it: referrers chatgpt.com, perplexity.ai, copilot.microsoft.com and claude.ai in PostHog."
+  },
+  {
+   "key": "core_web_vitals",
+   "label": "Core Web Vitals",
+   "group": "Search",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "Slow or jumpy pages lose visitors before they see anything, and Google uses the same measurements in ranking.",
+   "how": "Run https://pagespeed.web.dev/ on the home page and the most-visited template. Targets on mobile: LCP under 2.5 s, INP under 200 ms, CLS under 0.1. Usual fixes: give images and ad slots a fixed height so nothing jumps (AdSense units are the common cause of CLS), defer scripts, serve images at the size shown, cache static files. Search Console > Core Web Vitals shows real-visitor data once there is enough traffic. Evidence is the three numbers and the date."
+  },
+  {
+   "key": "adsense",
+   "label": "AdSense",
+   "group": "Money",
+   "auto": true,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "Ads can be a utility's only income, and they pay from the first visitor with no sign-up or checkout.",
+   "how": "1) https://adsense.google.com > Sites > Add site, using the registrable domain (subdomains are covered by it). 2) Put the account's script tag in the head of every page: `<script async src=\"https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-...\" crossorigin=\"anonymous\"></script>`, with the publisher id from AdSense > Account. 3) Publish ads.txt. 4) Request review. Google approves sites with original, useful pages, a privacy policy, clear navigation and real visitors; a \"Low value content\" refusal (pailpal-world.example) is about indexing and real interest, so fix those and do not re-request until they have changed. Ticking \"I confirm I have fixed the issues\" is the owner's to do. 5) For UK and EEA visitors turn on Google's consent message in AdSense > Privacy & messaging. 6) Place one unit after the answer the visitor came for, with a fixed height. Judge by page RPM and revenue a day, not clicks. Mark n/a on paid products and on pages for children."
+  },
+  {
+   "key": "ads_txt",
+   "label": "ads.txt",
+   "group": "Money",
+   "auto": true,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "Without a matching ads.txt, AdSense marks the site Unauthorized and buyers stop bidding, which cuts earnings.",
+   "how": "Serve https://DOMAIN/ads.txt as plain text at the root of the registrable domain with the line `google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0`, replacing the pub- number with the publisher id from AdSense > Account > Account information. The last value is Google's fixed certification id. Subdomains use the root file. AdSense > Sites shows Authorized within a few days. An app that shows ads needs app-ads.txt with the same line on the developer website named in its store listing."
+  },
+  {
+   "key": "stripe",
+   "label": "Stripe",
+   "group": "Money",
+   "auto": true,
+   "applies_to": [
+    "product"
+   ],
+   "why": "A product that cannot take a card payment has no revenue to grow, and several of the owner's products have Stripe written but not switched on.",
+   "how": "Use your main Stripe account unless the product needs its own. Pick the lightest route that fits. A) Payment Link: create the product and price in the dashboard, share the buy.stripe.com link; no code. B) Checkout: the server creates a Checkout Session (`mode=payment` or `subscription`, the price found by lookup key, `success_url`, `cancel_url`) and redirects to it. In both cases fulfil only from the signed webhook: handle `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted` and `invoice.payment_failed`, verify the signature with the endpoint's signing secret, and make the handler safe to run twice. Give customers the Customer Portal link to cancel or change card. Keys live in the host's secret store (your host's secrets, Railway variables), never in the repository; use a restricted key where a read is enough. Test with `stripe listen --forward-to localhost:8000/stripe/webhook` and card 4242 4242 4242 4242. Digital goods sold inside an iOS app go through Apple's In-App Purchase, not Stripe. Then connect the account to the daily stats files (docs/API.md, \"Daily stats files\") so revenue reaches the tracker."
+  },
+  {
+   "key": "stripe_live",
+   "label": "Live payment proven",
+   "group": "Money",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "site",
+    "game",
+    "tool",
+    "api"
+   ],
+   "why": "Checkout code that has never taken a real payment is a guess: live keys, the live webhook and fulfilment only prove themselves on a real card.",
+   "how": "After the Stripe pattern is in place: switch to live keys and a live webhook endpoint, buy the cheapest item with a real card, confirm the webhook arrived and the buyer got what they paid for, open the Customer Portal, then refund the payment. The owner makes the purchase (it spends money). Set yes with the date as evidence."
+  },
+  {
+   "key": "pricing_page",
+   "label": "Pricing page",
+   "group": "Money",
+   "auto": false,
+   "applies_to": [
+    "product"
+   ],
+   "why": "People look for the price before they sign up, and a product with no visible price reads as either free or not ready.",
+   "how": "A /pricing page linked from the main navigation: each plan with its price, currency and period, what is included, what is free, how to cancel and the refund terms, and one button per plan that goes straight to Checkout. Keep the README, the site and Stripe saying the same price and currency. Add `offers` to the SoftwareApplication JSON-LD. Changing a price always waits for the owner."
+  },
+  {
+   "key": "affiliate",
+   "label": "Affiliate links",
+   "group": "Money",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "On a page where the visitor is about to buy something elsewhere, a referral link earns without ads or a product of the owner's own.",
+   "how": "Works only where the page leads to a purchase: food orders, energy tariffs, car parks. Find the retailer's programme on Awin (https://www.awin.com) or on its own site, or use Amazon Associates for physical products. The owner signs up, because it needs their identity and bank details. Mark every link `rel=\"sponsored nofollow\"`, put a plain disclosure beside the links (\"we may earn a commission\"), and count clicks as a PostHog event. Affiliate links on a utility often earn nothing, so do not assume a utility page converts."
+  },
+  {
+   "key": "revenue_tracking",
+   "label": "Revenue connected",
+   "group": "Money",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "This site and the daily traffic update can only judge a money experiment if the revenue arrives without anyone typing it in.",
+   "how": "Connect each money and traffic source in the job that writes the daily stats files (docs/API.md, \"Daily stats files\"): a restricted read-only Stripe key per account, AdSense, and PostHog so sites off your own server are counted. The Sources page lists what is still not connected and the exact command. Until then, type a weekly figure on the project's Settings tab as a manual metric. Mark n/a where a project has no revenue model."
+  },
+  {
+   "key": "launch_kit",
+   "label": "Launch kit",
+   "group": "Launch",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "game",
+    "tool",
+    "oss"
+   ],
+   "why": "Every launch channel asks for the same few things, and a launch without them is spent in a day with nothing to show.",
+   "how": "Keep these in the repository under docs/launch/: a one-line pitch (60 characters at most), a description of 260 characters at most, three screenshots at 1270x760, a 30 to 60 second demo video or GIF with no voice needed, a 240x240 logo, a short maker's note on why it was built, and answers to the five questions people will ask (price, privacy, how it differs from the obvious alternative, platforms, what is next). The agent prepares all of it; the owner approves the words that go out in their name."
+  },
+  {
+   "key": "product_hunt",
+   "label": "Product Hunt",
+   "group": "Launch",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "tool",
+    "game"
+   ],
+   "why": "A Product Hunt day puts a working product in front of early adopters and leaves a permanent listing that ranks for the product's name.",
+   "how": "Fits products a developer or early adopter can try in a minute; it does little for a local UK utility. The post goes out from the owner's account at https://www.producthunt.com/posts/new, so it always waits for their approval. Prepare from the launch kit: name, tagline (60 characters), description (260), up to three topics, the 240x240 thumbnail, at least two gallery images at 1270x760, the demo video link, and the maker's first comment. Schedule it: the day runs from 00:01 Pacific time, which is 08:01 in the UK in winter. The owner answers comments through the day. Ask people for feedback, never for upvotes. The product must be usable that day, not a waitlist. Record visits from producthunt.com and sign-ups for the day and the week after against the week before."
+  },
+  {
+   "key": "launch_post",
+   "label": "Launch post",
+   "group": "Launch",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "site",
+    "game",
+    "tool",
+    "oss"
+   ],
+   "why": "One honest post where the right people already gather brings the first real users and the first links.",
+   "how": "Always from the owner's accounts and always approved by them; the agent drafts the post into the action's detail. Show HN (https://news.ycombinator.com/showhn.html): title \"Show HN: Name - what it does\", link to something people can try without signing up (a repo or a working page, not a waitlist), then a first comment with the story and the limits. Reddit: read each subreddit's rules first; r/SideProject for anything, r/InternetIsBeautiful for free web pages with no login, r/webgames for free browser games, r/macapps for Mac apps, r/ClaudeAI for Claude Code skills, r/LocalLLaMA for local-model tools, r/selfhosted for self-hosted software. LinkedIn: use the linkedin-post skill and put the link in the first comment. One community at a time, a day apart, so each can be measured by referrer."
+  },
+  {
+   "key": "directories",
+   "label": "Directories",
+   "group": "Launch",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "site",
+    "game",
+    "tool"
+   ],
+   "why": "A free listing in a directory people actually browse brings a steady trickle of visitors and a link.",
+   "how": "List only where the project truly fits, once each, and record each listing URL as evidence. Any product: AlternativeTo (https://alternativeto.net, listed as an alternative to a named rival), BetaList (https://betalist.com, early products), Uneed (https://www.uneed.best), Peerlist Launchpad, SaaSHub. Developer tools: DevHunt (https://devhunt.org). Browser games: itch.io as an HTML5 game, CrazyGames and Poki through their developer portals. 3D models: MakerWorld and Printables. The agent may submit where a form or an account the owner has already connected is enough. Creating a new account in the owner's name, a listing that costs money, or one that posts a public maker comment waits for the owner."
+  },
+  {
+   "key": "registries",
+   "label": "Registries and lists",
+   "group": "Launch",
+   "auto": false,
+   "applies_to": [
+    "oss",
+    "api",
+    "tool"
+   ],
+   "why": "Developers find tools by searching a package registry, an MCP registry or an awesome list, not by searching the web.",
+   "how": "MCP servers: the official registry (https://registry.modelcontextprotocol.io, published with the `mcp-publisher` CLI from a server.json in the repo), then Smithery (https://smithery.ai), Glama (https://glama.ai/mcp/servers) and PulseMCP. Claude Code skills: add the plugin to your plugin marketplace repository so it installs with `/plugin marketplace add`. Libraries and CLIs: publish to npm or PyPI with keywords, and to your Homebrew tap for Mac tools. GitHub Actions: publish the release to the Marketplace. Awesome lists (awesome-mcp-servers, awesome-claude-code): one pull request per list following its contributing rules; a pull request on someone else's repository is a message in the owner's name, so the agent drafts it and waits for approval."
+  },
+  {
+   "key": "release_install",
+   "label": "Release and install",
+   "group": "Launch",
+   "auto": false,
+   "applies_to": [
+    "oss",
+    "tool"
+   ],
+   "why": "If trying a tool takes more than one command, most people who would have liked it never run it.",
+   "how": "Tag a version and publish a GitHub Release with notes (`gh release create v1.2.0 --generate-notes`), attaching the built app for Mac tools. Give one install line at the top of the README: `brew install you/tap/NAME`, `npx NAME`, `pipx install NAME`, or `/plugin install NAME` for a Claude Code skill. Run that line on a clean machine or container before calling it done. Evidence is the release URL."
+  },
+  {
+   "key": "app_store_listing",
+   "label": "App Store listing",
+   "group": "Launch",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "game",
+    "tool"
+   ],
+   "why": "Most people find an iPhone app by searching the App Store, where the name, subtitle, keywords and first screenshot decide everything.",
+   "how": "Only for projects with an iOS, watchOS or Mac app; mark the rest n/a. In App Store Connect: name (30 characters) and subtitle (30) carrying the words people search, the keyword field (100 characters, comma-separated, no spaces, no word repeated from the name), 6.9-inch screenshots whose first frame shows the app doing its job, an app preview video, the privacy labels, and support and marketing URLs on a page that carries a.js. On the website add the App Store badge and `<meta name=\"apple-itunes-app\" content=\"app-id=ID\">`. Ask for a rating with StoreKit's review request after a success moment. The agent drafts the text and screenshots; submitting for review, release and prices wait for the owner. Type weekly installs from App Store Connect in as a manual metric."
+  },
+  {
+   "key": "backlinks",
+   "label": "Backlinks",
+   "group": "Launch",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "Google ranks and even indexes a site largely on who links to it; pailpal-world.example has one linking site and Google declines to index it.",
+   "how": "Earn links, never buy or swap them. In order of effort: 1) the owner's own network: a footer link from related sites, the repository's Website field and README, a card on your portfolio page. 2) Something worth citing: a data report or open dataset with a clear licence, a free tool, an embeddable widget that credits the site. 3) Listings in real directories. 4) Answering journalists' requests (SourceBottle, Qwoted) and writing to pages that list resources of this kind: the agent drafts, the owner sends. Measure in Search Console > Links > Top linking sites and Bing Webmaster > Backlinks; evidence is the count of linking domains that are not the owner's."
+  },
+  {
+   "key": "demand_test",
+   "label": "Demand test",
+   "group": "Launch",
+   "auto": false,
+   "applies_to": [
+    "idea"
+   ],
+   "why": "An idea is cheapest to kill before it is built, and a page with a price finds out in a week what a month of building would.",
+   "how": "Before more code: publish one page that states the promise, the price and who it is for, with an email form and the a.js tag. Decide beforehand what result means build and what means stop, and write that as the project's goal with a date. Send the page to at least five people who have the problem (the owner sends). Evidence is the page URL, the sign-up count and the decision."
+  },
+  {
+   "key": "email_capture",
+   "label": "Email capture",
+   "group": "Audience",
+   "auto": true,
+   "applies_to": [
+    "product",
+    "site",
+    "game"
+   ],
+   "why": "An email address is the only way to reach a visitor again that no search engine or platform can take away.",
+   "how": "One form with an email field and a single clear promise (a reminder, the launch, an invite). Confirm by email (double opt-in), store when and where consent was given, and put an unsubscribe link in every message, as UK law requires. Send through the project's existing provider (SendGrid, Amazon SES ...). Send a welcome message at once. The agent may build the form and the automatic messages; any one-off mailing to the list waits for the owner."
+  },
+  {
+   "key": "cross_links",
+   "label": "Cross links",
+   "group": "Audience",
+   "auto": true,
+   "applies_to": [
+    "product",
+    "site",
+    "game",
+    "tool"
+   ],
+   "why": "the owner's sites share audiences, so a visitor to one is the cheapest visitor to send to another, and the links help search too.",
+   "how": "Add a short \"More from the same maker\" block in the footer with three to five plain links to sibling projects with the same audience: household utilities link to each other; the games link to each other; the developer tools link to each other. Use descriptive link text, no nofollow, and keep it to relevant siblings rather than a site-wide list of everything. The audit counts links to other tracked hosts."
+  },
+  {
+   "key": "labs_listing",
+   "label": "Listed on your portfolio page",
+   "group": "Audience",
+   "auto": false,
+   "applies_to": [
+    "product",
+    "site",
+    "game",
+    "tool",
+    "oss",
+    "api"
+   ],
+   "why": "A portfolio page that links to everything you make gives each project an inbound link from your own network.",
+   "how": "Add a card for the project to your portfolio or personal site (or the repository list it builds from). Evidence is the URL of the card."
+  }
+ ],
+ "playbooks": [
+  {
+   "kind": "product",
+   "title": "Product: from live to paid customers",
+   "steps": [
+    {
+     "title": "Count visitors and the moment of value",
+     "detail": "Add the a.js tag and one conversion event. Write down a week of numbers before changing anything.",
+     "channel": "product"
+    },
+    {
+     "title": "Make the basics pass",
+     "detail": "HTTPS, favicon, privacy and terms, title and description, share image, canonical, robots.txt, sitemap, JSON-LD. The agent fixes these without asking.",
+     "channel": "seo"
+    },
+    {
+     "title": "Register with Google and Bing",
+     "detail": "Search Console domain property, import into Bing Webmaster Tools, submit the sitemap, wire IndexNow into the deploy.",
+     "channel": "seo"
+    },
+    {
+     "title": "Show the price",
+     "detail": "A pricing page that matches Stripe and the README, in one currency, with one button per plan.",
+     "channel": "pricing"
+    },
+    {
+     "title": "Take a real payment",
+     "detail": "Stripe Payment Link or Checkout, fulfilment from the signed webhook, then one live purchase and refund by the owner.",
+     "channel": "pricing"
+    },
+    {
+     "title": "Connect revenue",
+     "detail": "Connect Stripe to the daily stats files so revenue reaches the tracker.",
+     "channel": "product"
+    },
+    {
+     "title": "Build pages that answer searches",
+     "detail": "One page per real query the product answers (a council, a school, a street, a use case), each useful on its own. Start with one area in depth, not many thin ones.",
+     "channel": "seo"
+    },
+    {
+     "title": "Capture emails",
+     "detail": "A form with one promise, double opt-in, a welcome message.",
+     "channel": "email"
+    },
+    {
+     "title": "Prepare the launch kit",
+     "detail": "Pitch, description, screenshots, a short demo video, maker's note.",
+     "channel": "launch"
+    },
+    {
+     "title": "Launch in one place at a time",
+     "detail": "Show HN, then Product Hunt, then the fitting subreddit and LinkedIn, a day apart, each approved by the owner and measured by referrer.",
+     "channel": "launch"
+    },
+    {
+     "title": "List and link",
+     "detail": "Directories that fit, a card on your portfolio page, footer links from sibling sites, something worth citing.",
+     "channel": "partnerships"
+    },
+    {
+     "title": "Run one experiment at a time",
+     "detail": "Take the highest-scoring idea, record the baseline, change one thing, read the result after a full week or more.",
+     "channel": "product"
+    }
+   ]
+  },
+  {
+   "kind": "site",
+   "title": "Site: from published to read and earning",
+   "steps": [
+    {
+     "title": "Count visitors",
+     "detail": "Add the analytics tag. Note the first week's visitors.",
+     "channel": "product"
+    },
+    {
+     "title": "Make the basics pass",
+     "detail": "Title and description, share image, canonical, favicon, robots.txt and a sitemap. On S3 and GitHub Pages these are real files to upload.",
+     "channel": "seo"
+    },
+    {
+     "title": "Register with Google and Bing",
+     "detail": "Verify the domain (a parent domain property covers its subdomains); submit this site's sitemap in both tools.",
+     "channel": "seo"
+    },
+    {
+     "title": "Link it from the owner's network",
+     "detail": "A card on your portfolio page, the repository's Website field, footer links from sibling sites.",
+     "channel": "partnerships"
+    },
+    {
+     "title": "Give it more than one page",
+     "detail": "Split a long page into pages that each answer one search, or add the guides people look for around it.",
+     "channel": "content"
+    },
+    {
+     "title": "Post it once where it fits",
+     "detail": "Show HN or r/InternetIsBeautiful for a free page with no login; LinkedIn through the linkedin-post skill. The owner approves.",
+     "channel": "launch"
+    },
+    {
+     "title": "Choose how it earns, or mark it free",
+     "detail": "Ads once it has steady search visitors, an affiliate link where the page leads to a purchase, a one-off unlock for a tool. If it is free on purpose, set the money patterns to n/a.",
+     "channel": "ads"
+    },
+    {
+     "title": "Turn on the chosen income",
+     "detail": "AdSense with ads.txt and the consent message, or a Stripe Payment Link, then connect revenue to the daily stats files.",
+     "channel": "ads"
+    },
+    {
+     "title": "Keep it fresh",
+     "detail": "Update dated facts and show the date checked; resubmit changed pages with IndexNow.",
+     "channel": "content"
+    }
+   ]
+  },
+  {
+   "kind": "game",
+   "title": "Game: from playable to played",
+   "steps": [
+    {
+     "title": "Count visits and games started",
+     "detail": "The a.js tag for visits (edge logs where the game promises no analytics) and one event when a game starts.",
+     "channel": "product"
+    },
+    {
+     "title": "Make the link look good when shared",
+     "detail": "Share image from a real screenshot, a title and description, VideoGame JSON-LD, favicon.",
+     "channel": "seo"
+    },
+    {
+     "title": "Make it start in one tap",
+     "detail": "No sign-up, works on a phone, a room link that drops friends straight into the game.",
+     "channel": "product"
+    },
+    {
+     "title": "Add the reason to come back or share",
+     "detail": "A result worth sharing, a rematch button, an invite link, a daily challenge.",
+     "channel": "product"
+    },
+    {
+     "title": "List it where players browse",
+     "detail": "itch.io as an HTML5 game, then CrazyGames and Poki. The owner creates the accounts.",
+     "channel": "launch"
+    },
+    {
+     "title": "Post it",
+     "detail": "r/webgames, Show HN for an open-source one, LinkedIn for a team game. The owner approves each.",
+     "channel": "launch"
+    },
+    {
+     "title": "For an iOS game, finish the App Store listing",
+     "detail": "Name, subtitle, keywords, screenshots, preview video; submit when the owner says.",
+     "channel": "launch"
+    },
+    {
+     "title": "Choose how it earns",
+     "detail": "A portal's revenue share, a one-off unlock or subscription through In-App Purchase, or nothing. Do not put ads on a game made for children.",
+     "channel": "pricing"
+    },
+    {
+     "title": "Watch games per visit",
+     "detail": "Change one thing at a time and compare a full week before and after.",
+     "channel": "product"
+    }
+   ]
+  },
+  {
+   "kind": "api",
+   "title": "API: from running to called and paid for",
+   "steps": [
+    {
+     "title": "Give the root a human page",
+     "detail": "What it does, one working curl call, limits, data licence, contact. No bare 404 at /.",
+     "channel": "content"
+    },
+    {
+     "title": "Count callers and calls",
+     "detail": "The edge logs record callers and calls per host; note a week.",
+     "channel": "product"
+    },
+    {
+     "title": "Publish the schema",
+     "detail": "OpenAPI at /openapi.json, or the MCP connector URL and add command.",
+     "channel": "content"
+    },
+    {
+     "title": "Confirm the data licence",
+     "detail": "Write down the licence of every source before promoting it; a doubt here blocks everything after.",
+     "channel": "product"
+    },
+    {
+     "title": "List it in registries",
+     "detail": "The MCP registry, Smithery, Glama, PulseMCP for MCP servers; the repository with topics for the rest.",
+     "channel": "partnerships"
+    },
+    {
+     "title": "Show one thing built on it",
+     "detail": "A small demo or a use inside one of the owner's own sites.",
+     "channel": "content"
+    },
+    {
+     "title": "Offer a key and a paid tier",
+     "detail": "A free key with a monthly quota and a Stripe subscription above it, once someone outside is calling it.",
+     "channel": "pricing"
+    },
+    {
+     "title": "Announce it",
+     "detail": "Show HN or the community that needs it. The owner approves.",
+     "channel": "launch"
+    }
+   ]
+  },
+  {
+   "kind": "oss",
+   "title": "Open source: from pushed to used and starred",
+   "steps": [
+    {
+     "title": "Fix the first screen of the README",
+     "detail": "One sentence, a screenshot or GIF, the install line, a quick start that works.",
+     "channel": "content"
+    },
+    {
+     "title": "Set the description, topics and website",
+     "detail": "gh repo edit with five to eight topics and a demo link.",
+     "channel": "seo"
+    },
+    {
+     "title": "Check the licence",
+     "detail": "A LICENSE file GitHub recognises; the owner chooses it.",
+     "channel": "product"
+    },
+    {
+     "title": "Make it one command to install",
+     "detail": "A tagged release and brew, npx, pipx or /plugin install.",
+     "channel": "product"
+    },
+    {
+     "title": "List it in the registry its users search",
+     "detail": "MCP registry, your plugin marketplace, npm or PyPI, the Homebrew tap, the GitHub Marketplace for an Action.",
+     "channel": "partnerships"
+    },
+    {
+     "title": "Prepare the launch kit",
+     "detail": "Pitch, GIF, maker's note, answers to the obvious questions.",
+     "channel": "launch"
+    },
+    {
+     "title": "Post it once",
+     "detail": "Show HN and the one subreddit that fits. The owner approves.",
+     "channel": "launch"
+    },
+    {
+     "title": "Ask for the awesome-list entry",
+     "detail": "One pull request per list, drafted by the agent and approved by the owner.",
+     "channel": "partnerships"
+    },
+    {
+     "title": "Answer issues and ship a second release",
+     "detail": "A repository that responds keeps the stars it earns.",
+     "channel": "product"
+    },
+    {
+     "title": "Point it at something that earns",
+     "detail": "Link the related product or site of the owner's where there is one.",
+     "channel": "partnerships"
+    }
+   ]
+  },
+  {
+   "kind": "tool",
+   "title": "Tool: from the owner's own use to other people's",
+   "steps": [
+    {
+     "title": "Decide who it is for",
+     "detail": "A personal tool stays personal: set the launch and money patterns to n/a. Otherwise carry on.",
+     "channel": "product"
+    },
+    {
+     "title": "Make it installable by a stranger",
+     "detail": "A release, a one-line install, and a README first screen with a GIF.",
+     "channel": "product"
+    },
+    {
+     "title": "Give it a page",
+     "detail": "One page with what it does, the demo and the install line, with a.js.",
+     "channel": "content"
+    },
+    {
+     "title": "Count installs or runs",
+     "detail": "Release downloads, npm downloads or App Store installs typed in weekly as a manual metric.",
+     "channel": "product"
+    },
+    {
+     "title": "List it",
+     "detail": "The registry that fits, AlternativeTo against the tool it replaces, a card on your portfolio page.",
+     "channel": "partnerships"
+    },
+    {
+     "title": "Post it once",
+     "detail": "Show HN, r/macapps or r/ClaudeAI as fits. The owner approves.",
+     "channel": "launch"
+    },
+    {
+     "title": "Charge only if people ask to pay",
+     "detail": "A paid tier or a one-off unlock once strangers use it weekly.",
+     "channel": "pricing"
+    }
+   ]
+  },
+  {
+   "kind": "idea",
+   "title": "Idea: from a note to a decision",
+   "steps": [
+    {
+     "title": "Write the promise in one sentence",
+     "detail": "Who it is for, what it does for them, and what they would pay.",
+     "channel": "content"
+    },
+    {
+     "title": "Set the bar before testing",
+     "detail": "Decide what result means build and what means stop, with a date, and save it as the goal.",
+     "channel": "product"
+    },
+    {
+     "title": "Publish a one-page test",
+     "detail": "The promise, a price and an email form, with the analytics tag.",
+     "channel": "launch"
+    },
+    {
+     "title": "Put it in front of five people who have the problem",
+     "detail": "the owner sends the page and asks what they do today.",
+     "channel": "partnerships"
+    },
+    {
+     "title": "Read the result on the date",
+     "detail": "Sign-ups and what people said against the bar.",
+     "channel": "product"
+    },
+    {
+     "title": "Build the smallest version or retire it",
+     "detail": "If it passed, change the project to building with the product playbook; if not, mark it retired and note why.",
+     "channel": "product"
+    }
+   ]
+  }
+ ]
+}
