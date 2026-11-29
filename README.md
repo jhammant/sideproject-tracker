@@ -46,6 +46,20 @@ Tests use no network and a fresh database each:
 make test            # or: .venv/bin/pytest -q tests agent/tests
 ```
 
+## Connect an agent (MCP)
+
+Point your MCP client at `http://127.0.0.1:8765/mcp` to ask which project earned the most this month,
+see what needs attention, or add a task to a project. Use the agent token for everyday work. It gives
+access to ten tools. The operator token also allows approval and rejection of proposed actions.
+
+| MCP client | Setup |
+|---|---|
+| Claude Code | [Register the HTTP server from the CLI](docs/agents/claude-code.md) |
+| Claude Desktop | [Add the tracker in the desktop app](docs/agents/claude-desktop.md) |
+| claude.ai | [Connect through a protected public HTTPS endpoint](docs/agents/claude-ai.md) |
+| Codex | [Configure the tracker in config.toml](docs/agents/codex.md) |
+| Cursor | [Add the server to your project](docs/agents/cursor.md) |
+
 ## What is on each page
 
 | Page | What it shows |

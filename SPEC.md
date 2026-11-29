@@ -129,6 +129,14 @@ The collector files each project's `day` under that project (matched on the slug
 the account's `day` as the label `stripe:SHARED:unattributed`, worked out as the difference so the parts always
 add up. `tests/fixtures/pulse_stripe_split` is such a file.
 
+## MCP access
+
+The tracker serves MCP 2025-06-18 over Streamable HTTP at `/mcp`. MCP tools read portfolio data,
+maintain tasks, record completed work and submit proposals. The operator can also decide proposals.
+Both transports share credential actors, the authority policy and the spending approval check.
+A hosted connector can reach the authenticated MCP endpoint through an HTTPS proxy while the console
+stays private. The tool catalogue and wire format are in [the API reference](docs/API.md#mcp).
+
 ## API (`/api`, JSON; backend writes the exact shapes into `docs/API.md`)
 
 Authenticate the console, health and all API routes when credentials are configured. Require the operator token off loopback or with `SP_REQUIRE_TOKEN=1`. Only the operator can change authority or settle proposals. Validate every input; unknown project slug -> 404.

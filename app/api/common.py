@@ -8,15 +8,19 @@ from .. import access, db
 from ..logic import projects as project_logic
 
 
+def audit_write(conn, method: str, path: str) -> None:
+    who = access.actor.get()
+    if who and method in {"POST", "PUT", "PATCH", "DELETE"}:
+        conn.execute("INSERT INTO api_audit(at, actor, method, path) VALUES(?,?,?,?)",
+                     (db.now(), who, method, path))
+
+
 def get_conn(request: Request):
     """One connection per request: committed when the handler returns, rolled back when it raises."""
     conn = db.connect(request.app.state.db_path)
     try:
         yield conn
-        who = access.actor.get()
-        if who and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-            conn.execute("INSERT INTO api_audit(at, actor, method, path) VALUES(?,?,?,?)",
-                         (db.now(), who, request.method, request.url.path))
+        audit_write(conn, request.method, request.url.path)
         conn.commit()
     except Exception:
         conn.rollback()

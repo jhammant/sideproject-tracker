@@ -14,7 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import access, config, db, seed
+from . import access, config, db, mcp, seed
 from .api import agent, analytics, chat, inbox, overview, owner, patterns, planning, projects, revenue, sources, tills
 from .api import panels, radar, sessions, spend
 from .logic import agent as agent_logic, projects as project_logic
@@ -103,10 +103,14 @@ def create_app(db_path: Path | str | None = None, seed_dir: Path | str | None = 
     async def same_origin_writes(request: Request, call_next):
         if not app.state.started:
             return JSONResponse({"detail": "tracker startup validation is required"}, status_code=503)
-        who = access.credential(request.headers)
+        is_mcp = request.scope["path"] == "/mcp"
+        who = access.credential(request.headers, bearer_only=is_mcp)
         if config.ACCESS_TOKEN and who is None:
-            return JSONResponse({"detail": "sign in: this console needs its access token (SP_ACCESS_TOKEN)"},
-                                status_code=401, headers={"WWW-Authenticate": 'Basic realm="Side Project Tracker"'})
+            challenge = "Bearer" if is_mcp else 'Basic realm="Side Project Tracker"'
+            detail = "present a tracker Bearer token" if is_mcp else "sign in: this console needs its access token (SP_ACCESS_TOKEN)"
+            return JSONResponse({"detail": detail}, status_code=401, headers={"WWW-Authenticate": challenge})
+        if is_mcp and not mcp.valid_origin(request):
+            return JSONResponse({"detail": "invalid MCP origin"}, status_code=403)
         refused = refuse_write(request.method, request.headers)
         if refused:
             return JSONResponse({"detail": refused[1]}, status_code=refused[0])
@@ -142,6 +146,7 @@ def create_app(db_path: Path | str | None = None, seed_dir: Path | str | None = 
     def health():
         return {"ok": True}
 
+    app.include_router(mcp.router)
     for module in ROUTERS:
         app.include_router(module.router, dependencies=[Depends(access.enforce_authority)])
 

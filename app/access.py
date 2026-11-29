@@ -35,17 +35,18 @@ OWNER_FIELDS = {
 }
 
 
+def requires_operator(route: tuple[str, str], fields=(), path_params=None) -> bool:
+    return (route in OWNER_ROUTES
+            or bool(OWNER_FIELDS.get(route, set()).intersection(fields))
+            or (route == ("POST", "/api/collect/{name}") and (path_params or {}).get("name") == "stage"))
+
+
 async def enforce_authority(request: Request) -> None:
     if actor.get() != "gaffer":
         return
     route = request.method, request.scope["route"].path
-    restricted = route in OWNER_ROUTES
-    if route in OWNER_FIELDS and await request.body():
-        body = await request.json()
-        restricted = isinstance(body, dict) and bool(OWNER_FIELDS[route].intersection(body))
-    if route == ("POST", "/api/collect/{name}") and request.path_params["name"] == "stage":
-        restricted = True
-    if restricted:
+    body = await request.json() if route in OWNER_FIELDS and await request.body() else {}
+    if requires_operator(route, body if isinstance(body, dict) else (), request.path_params):
         raise HTTPException(403, "this operation requires the operator credential (SP_ACCESS_TOKEN)")
 
 
@@ -71,11 +72,11 @@ def validate_bind(host: str | None) -> None:
                            "or SP_REQUIRE_TOKEN=1. For local use, run make run on 127.0.0.1.")
 
 
-def credential(headers) -> str | None:
+def credential(headers, *, bearer_only=False) -> str | None:
     """Verify the presented credential. A tokenless loopback install has no credential actor."""
     scheme, _, value = headers.get("authorization", "").strip().partition(" ")
     scheme = scheme.lower()
-    if scheme == "basic":
+    if scheme == "basic" and not bearer_only:
         try:
             value = base64.b64decode(value.strip(), validate=True).decode().partition(":")[2]
         except (ValueError, UnicodeDecodeError):
