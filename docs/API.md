@@ -37,6 +37,50 @@ running instance: every response below was copied from one (a small demo databas
 - Booleans are real booleans in responses (`is_primary`, `probe`, `ok`, `measured`).
 - A project is always addressed by its `slug`. Other rows by numeric `id`.
 
+## MCP
+
+`POST /mcp` accepts one UTF-8 JSON-RPC 2.0 message per request. Send `Content-Type: application/json`
+and `Accept: application/json, text/event-stream`. This stateless server returns JSON for requests.
+It issues no session ID. `GET /mcp` returns 405. [Streamable HTTP specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)
+
+1. Send `initialize` with the client's protocol version, capabilities, name and version.
+2. Read the negotiated `protocolVersion` (`2025-06-18`) and send it in `MCP-Protocol-Version` on
+   subsequent requests. Send `notifications/initialized` without an ID. The server returns 202 with an empty body.
+3. Call `tools/list` to discover tools and their input schemas. Use `tools/call` to run one. `ping` returns an empty object.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"my-client","version":"1"}}}
+```
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_tasks","arguments":{"project":"kettlewatch","lane":"next"}}}
+```
+
+Send `Authorization: Bearer <SP_AGENT_TOKEN value>` on every request. An absent or invalid credential
+returns HTTP 401 on a protected tracker. `SP_ACCESS_TOKEN` also enables the two decision tools. Tokenless
+loopback serves the full catalogue and retains the API's local approval checks. A successful authenticated
+write records the credential and equivalent API method and resource path in `api_audit`. Reads and
+handshake messages create no audit entries. On actions the actor is `gaffer` or `owner`.
+
+| Tool | Credential | Inputs and result |
+|---|---|---|
+| `list_projects` | Agent or operator | Optional `status` and `family` (exact category, case-insensitive). Returns projects with slugs. |
+| `get_project` | Agent or operator | `slug`. Returns health, latest metrics, traffic, GBP revenue and open tasks. |
+| `portfolio_summary` | Agent or operator | Revenue this month, last 30 days, monthly target, last 30 days as a percentage of target and attention items. |
+| `revenue_by_project` | Agent or operator | Per-project GBP figures including `month_to_date` and `last_30d`, with the window end date. Missing observations appear as null. |
+| `list_tasks` | Agent or operator | Optional `lane` and `project` slug. |
+| `add_task` | Agent or operator | `title` and the optional task fields from the API, including `project`, `lane` and `owner` (assignee). Returns the task ID. |
+| `update_task` | Agent or operator | `task_id` and a new `lane`, `detail` or both. |
+| `log_action` | Agent or operator | `title`, `evidence`, optional `project`, `detail`, `kind` and `evidence_url`. Records completed work, with evidence in the result. |
+| `propose_action` | Agent or operator | `title` and optional `detail`, `project` and `kind`. Creates a proposed action requiring approval. |
+| `search` | Agent or operator | `query`. Returns projects and tasks containing the text, ignoring case. |
+| `approve_action`, `reject_action` | Operator | `action_id` and optional `note`. Spending approvals still require the existing `X-Owner-Key` header. |
+
+Tool results contain a text content block holding serialized JSON. A domain refusal, such as a missing
+project or a blocked approval, returns a tool result with `isError: true` and a readable message.
+Malformed JSON, invalid requests, unknown methods and invalid parameters use JSON-RPC errors.
+The agent catalogue excludes operator tools and calling a hidden name directly returns an error.
+
 ### Endpoints
 
 | Method | Path | What |

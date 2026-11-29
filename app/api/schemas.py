@@ -154,11 +154,14 @@ class GoalValue(Body):
     day: Day | None = None                         # today when left out
 
 
+Lane = Literal["now", "next", "later", "done"]
+
+
 class TaskCreate(Body):
     project: Slug | None = None
     title: Title
     detail: Markdown = ""
-    lane: Literal["now", "next", "later", "done"] = "next"
+    lane: Lane = "next"
     kind: Literal["build", "growth", "ops", "fix"] = "build"
     owner: Author = "owner"
     priority: Priority = 3
@@ -170,7 +173,7 @@ class TaskPatch(Body):
     project: Slug | None = None
     title: Title | None = None
     detail: Markdown | None = None
-    lane: Literal["now", "next", "later", "done"] | None = None
+    lane: Lane | None = None
     kind: Literal["build", "growth", "ops", "fix"] | None = None
     owner: Author | None = None
     priority: Priority | None = None
