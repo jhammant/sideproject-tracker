@@ -4,9 +4,94 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="icon" href="data:,">
-<title>The monthly ledger</title>
+<title>Robin Ellis&#x27;s side projects and what they earn</title>
+<meta name="description" content="Try Robin Ellis&#x27;s live side projects (zine printing, tide times, knitting patterns) and see what they earn each month.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Robin Ellis&#x27;s side projects and what they earn">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Robin Ellis&#x27;s side projects and what they earn">
+<meta property="og:description" content="Try Robin Ellis&#x27;s live side projects (zine printing, tide times, knitting patterns) and see what they earn each month.">
+<meta name="twitter:description" content="Try Robin Ellis&#x27;s live side projects (zine printing, tide times, knitting patterns) and see what they earn each month.">
+<link rel="canonical" href="https://ledger.example/">
+<meta property="og:url" content="https://ledger.example/">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "WebPage",
+   "@id": "https://ledger.example/",
+   "url": "https://ledger.example/",
+   "name": "Robin Ellis's side projects and what they earn",
+   "dateModified": "2026-11-25",
+   "inLanguage": "en",
+   "description": "Try Robin Ellis's live side projects (zine printing, tide times, knitting patterns) and see what they earn each month.",
+   "author": {
+    "@type": "Person",
+    "name": "Robin Ellis"
+   },
+   "mainEntity": {
+    "@id": "https://ledger.example/#projects"
+   }
+  },
+  {
+   "@type": "ItemList",
+   "@id": "https://ledger.example/#projects",
+   "name": "Try the projects",
+   "numberOfItems": 3,
+   "itemListElement": [
+    {
+     "@type": "ListItem",
+     "position": 1,
+     "item": {
+      "@type": "WebApplication",
+      "name": "Folio Press",
+      "description": "Print-ready zines from a folder of Markdown, for small publishers and writers.",
+      "url": "https://folio.example/",
+      "sameAs": "https://code.example/robin/folio-press",
+      "applicationCategory": "Publishing",
+      "operatingSystem": "Any (web browser)",
+      "creator": {
+       "@type": "Person",
+       "name": "Robin Ellis"
+      }
+     }
+    },
+    {
+     "@type": "ListItem",
+     "position": 2,
+     "item": {
+      "@type": "WebSite",
+      "name": "Tide Table",
+      "description": "Tide times and safe swimming windows for UK beaches.",
+      "url": "https://tidetable.example/",
+      "creator": {
+       "@type": "Person",
+       "name": "Robin Ellis"
+      }
+     }
+    },
+    {
+     "@type": "ListItem",
+     "position": 3,
+     "item": {
+      "@type": "SoftwareApplication",
+      "name": "Stitchbook",
+      "description": "A pattern notebook for knitters, in private beta.",
+      "applicationCategory": "Apps",
+      "creator": {
+       "@type": "Person",
+       "name": "Robin Ellis"
+      }
+     }
+    }
+   ]
+  }
+ ]
+}
+</script>
 <style>
 :root {
   color-scheme: light dark;
@@ -76,6 +161,20 @@ td { text-align: right; }
 .projects small { display: block; color: var(--muted); font-size: .8rem; font-weight: 400; }
 a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: .18em; }
 a:focus-visible { outline: 2px solid currentColor; outline-offset: .2rem; }
+.directory h3 { font-size: 1rem; letter-spacing: 0; margin: 1.6rem 0 .2rem; color: var(--muted); font-weight: 650; }
+.showcase { list-style: none; margin: 0; padding: 0; display: grid; gap: 0 2rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr)); }
+.showcase li { padding: .9rem 0 1rem; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; }
+.showcase h4 { margin: 0; font-size: 1.08rem; letter-spacing: -.01em; }
+.showcase h4 a { color: inherit; text-decoration: none; }
+.showcase p { margin: .3rem 0 0; }
+.showcase .links { margin-top: auto; padding-top: .65rem; display: flex; flex-wrap: wrap; gap: .4rem 1rem;
+  align-items: center; font-size: .92rem; }
+.showcase .try { background: var(--accent); color: var(--paper); text-decoration: none; font-weight: 650;
+  padding: .32rem .8rem; border-radius: .9rem .25rem .9rem .25rem; }
+.showcase .try:hover { text-decoration: underline; }
+.showcase .where { font-weight: 400; }
+.showcase .no-site { color: var(--muted); font-style: italic; }
 footer { padding-bottom: 1rem; max-width: 65ch; }
 footer h2 { font-size: 1rem; letter-spacing: 0; }
 footer p { margin-top: .4rem; font-size: .95rem; }
@@ -119,6 +218,16 @@ footer p { margin-top: .4rem; font-size: .95rem; }
     <p class="comparison">Up £902.75 over the previous period</p>
   </div>
 </section>
+<section aria-labelledby="projects" class="directory">
+  <h2 id="projects">Try the projects</h2><p class="caption">Each link goes straight to the live project.</p>
+  <h3>Publishing</h3><ul class="showcase">
+      <li><h4><a href="https://folio.example/">Folio Press</a></h4><p>Print-ready zines from a folder of Markdown, for small publishers and writers.</p>
+        <p class="links"><a class="try" href="https://folio.example/">Try Folio Press<span class="where"> at folio.example</span></a> <a class="repo" href="https://code.example/robin/folio-press">Folio Press source code</a></p></li>
+      <li><h4><a href="https://tidetable.example/">Tide Table</a></h4><p>Tide times and safe swimming windows for UK beaches.</p>
+        <p class="links"><a class="try" href="https://tidetable.example/">Try Tide Table<span class="where"> at tidetable.example</span></a></p></li></ul><h3>Apps</h3><ul class="showcase">
+      <li><h4>Stitchbook</h4><p>A pattern notebook for knitters, in private beta.</p>
+        <p class="links"><span class="no-site">No public site yet</span></p></li></ul>
+</section>
 <section aria-labelledby="history">
   <h2 id="history">Month by month</h2>
   <p class="caption">The latest month-to-date figure recorded for each month.</p>
@@ -153,11 +262,11 @@ footer p { margin-top: .4rem; font-size: .95rem; }
         <thead><tr><th scope="col">Project</th><th scope="col">This month</th>
           <th scope="col">Last 30 days</th><th scope="col">Month share</th></tr></thead>
         <tbody>
-        <tr><th scope="row"><a href="https://folio.example" rel="noreferrer">Folio Press</a></th>
+        <tr><th scope="row"><a href="https://folio.example">Folio Press</a></th>
           <td data-label="This month">£1,668.50</td>
           <td data-label="Last 30 days">£1,921.75</td>
           <td data-label="Month share">49.6%</td></tr>
-        <tr><th scope="row"><a href="https://tidetable.example" rel="noreferrer">Tide Table</a></th>
+        <tr><th scope="row"><a href="https://tidetable.example">Tide Table</a></th>
           <td data-label="This month">£981</td>
           <td data-label="Last 30 days">£1,096</td>
           <td data-label="Month share">29.1%</td></tr>

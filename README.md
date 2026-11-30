@@ -106,8 +106,10 @@ everyday views: its hosts are no longer probed and the agent leaves it alone.
 
 ## Publish your progress
 
-Give readers a public link to your monthly revenue goal while the tracker stays private. Open the
-[example page](tools/public-progress/demo/index.html) locally to see a ledger made with fictional figures.
+Give readers a public link to your monthly revenue goal while the tracker stays private, and send them on to
+the projects themselves. Open the [example page](tools/public-progress/demo/index.html) locally to see a ledger
+made with fictional figures, or see a real one: [the author's side projects and their revenue toward £6k a
+month](https://progress.hammantlabs.com/), with a "Try it" link to every live project.
 The exporter runs anywhere that can reach your tracker. It makes one read-only request to
 `GET /api/revenue` and works with existing instances that return that snapshot.
 
@@ -139,6 +141,19 @@ Use `--url`, the config's `tracker_url`, or `SP_URL` to select the tracker, in t
   Only an individual named project can opt in to `"show_visitors": true` (30-day visitors) or
   `"show_costs": true` (monthly cost). Hidden names, tracker hosts, sources, accounts, connection and failure
   lists, and the raw response are excluded from all three files.
+- **Send readers to your projects.** `showcase` lists projects to try, in display order: each has a `name`
+  and a one-sentence `description` (what it does, for whom), and optionally a live `url`, a public source `repo`,
+  a `category` (projects are grouped under it) and a schema.org `type` (`WebApplication`, the default with a
+  `url`; `WebSite`; `VideoGame`; `SoftwareApplication`, the default without one; `MobileApplication`). A project
+  with a `url` gets a prominent "Try *name* at *host*" link; one without says "No public site yet". Every
+  showcase field is typed by you, never read from the tracker, and it doesn't touch revenue rows or history.
+  `showcase_title` (default "Projects") and `showcase_intro` head the section.
+- **Help search engines find the page.** `page_title` sets the browser and search title (default `title`) and
+  `description` the meta description (default `subtitle`); both feed the Open Graph and Twitter card tags.
+  Set `site_url` to the page's public address and the exporter also adds a canonical link, `og:url`, JSON-LD
+  (a `WebPage` plus an `ItemList` of the showcase) and writes `robots.txt` and `sitemap.xml` beside the page.
+  Links to projects send the page's address as the referrer (`strict-origin-when-cross-origin`), so each
+  project's own analytics can see the visits it sent.
 - The page opens offline. It includes its own styles and chart, makes no tracker calls, and sets no cookies.
   If you set `analytics_snippet`, the exporter inserts that trusted HTML verbatim at the end of the page.
   Any requests or cookies it introduces depend on the snippet.
@@ -151,8 +166,8 @@ project name. Earlier months keep their last observed figures, which can be part
 absent. If a name in an earlier month falls outside your new public list, the exporter stops before publishing.
 To withdraw or rename it, edit that public history deliberately or publish a fresh output directory.
 
-Deploy only `index.html`, `progress.json` and `history.json` to any static host. For GitHub Pages, put those
-three files at the root of a dedicated publishing branch and select that branch and `/(root)` under
+Deploy only `index.html`, `progress.json` and `history.json` (plus `robots.txt` and `sitemap.xml` when you set
+`site_url`) to any static host. For GitHub Pages, put those files at the root of a dedicated publishing branch and select that branch and `/(root)` under
 **Settings → Pages → Deploy from a branch**. Readers can then open the site's URL. [GitHub Pages publishing settings](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 
 For a daily refresh, run cron on a machine with private tracker access. This example runs at 06:15 and

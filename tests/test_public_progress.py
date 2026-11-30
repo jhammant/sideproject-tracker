@@ -293,3 +293,97 @@ def test_cli_delegates_to_exporter_without_flushing_writes(ledger, monkeypatch):
     assert call[0][:2] == [sys.executable, str(TOOL / "export.py")]
     assert ledger.requests[0].full_url == "http://override.example/api/revenue"
     assert (ledger.out / "index.html").is_file()
+
+
+SITE = "https://ledger.example/progress"
+SHOWCASE = [
+    {"name": "Folio Press", "url": "https://www.folio.example/", "repo": "https://github.com/someone/folio",
+     "description": "Print-ready zines from a Markdown folder, for small publishers.", "category": "Publishing"},
+    {"name": "Tide Table", "url": "https://tides.example/uk/", "type": "WebSite",
+     "description": "Tide times for UK beaches.", "category": "Publishing"},
+    {"name": "Stitchbook", "description": "A pattern notebook for knitters.", "category": "Apps"},
+]
+
+
+def json_ld(html):
+    block, = re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
+    return json.loads(block)
+
+
+def test_site_url_adds_search_metadata_sitemap_and_robots(ledger):
+    ledger.config.update(site_url=SITE, page_title="Open books: side projects and revenue", owner="Sam",
+                         description="Live side projects and what they earn.", showcase=SHOWCASE)
+    ledger.publish()
+    files = ledger.files()
+    assert files.keys() == {"progress.json", "history.json", "index.html", "robots.txt", "sitemap.xml"}
+    html = files["index.html"]
+    for tag in ('<title>Open books: side projects and revenue</title>',
+                '<meta name="description" content="Live side projects and what they earn.">',
+                f'<link rel="canonical" href="{SITE}/">', f'<meta property="og:url" content="{SITE}/">',
+                '<meta property="og:title" content="Open books: side projects and revenue">',
+                '<meta name="twitter:card" content="summary">'):
+        assert tag in html
+    assert files["robots.txt"] == f"User-agent: *\nAllow: /\n\nSitemap: {SITE}/sitemap.xml\n"
+    assert f"<loc>{SITE}/</loc><lastmod>2026-10-31</lastmod>" in files["sitemap.xml"]
+
+    page, items = json_ld(html)["@graph"]
+    assert (page["@type"], page["url"], page["dateModified"]) == ("WebPage", f"{SITE}/", "2026-10-31")
+    assert page["mainEntity"] == {"@id": f"{SITE}/#projects"}
+    assert items["@type"] == "ItemList" and items["numberOfItems"] == 3
+    first, second, third = (entry["item"] for entry in items["itemListElement"])
+    assert first == {"@type": "WebApplication", "name": "Folio Press", "url": "https://www.folio.example/",
+                     "description": SHOWCASE[0]["description"], "sameAs": "https://github.com/someone/folio",
+                     "applicationCategory": "Publishing", "operatingSystem": "Any (web browser)",
+                     "creator": {"@type": "Person", "name": "Sam"}}
+    assert second["@type"] == "WebSite" and "applicationCategory" not in second
+    assert third["@type"] == "SoftwareApplication" and "url" not in third
+
+
+def test_showcase_links_every_project_with_descriptive_text(ledger):
+    ledger.config.update(showcase=SHOWCASE, showcase_title="Try the projects", showcase_intro="Free to use.")
+    ledger.publish()
+    html = (ledger.out / "index.html").read_text()
+    page = PageElements(html)
+    anchors = [(attrs.get("class"), attrs["href"]) for tag, attrs in page.elements if tag == "a"]
+    assert ("try", "https://www.folio.example/") in anchors and ("try", "https://tides.example/uk/") in anchors
+    assert ("repo", "https://github.com/someone/folio") in anchors
+    assert "Try Folio Press<span class=\"where\"> at folio.example</span>" in html
+    assert "Try Tide Table<span class=\"where\"> at tides.example/uk</span>" in html
+    assert "Folio Press source code" in html
+    assert "No public site yet" in html and "Stitchbook" in html
+    assert [heading for heading in re.findall(r"<h3>(.*?)</h3>", html)] == ["Publishing", "Apps"]
+    assert "Try the projects" in page.text and "Free to use." in page.text
+    assert "noreferrer" not in html and 'content="strict-origin-when-cross-origin"' in html
+    # Without a public URL there is nothing to canonicalise, so no JSON-LD or sitemap either.
+    assert "ld+json" not in html and not (ledger.out / "sitemap.xml").exists()
+
+
+def test_showcase_text_is_escaped_in_html_and_json_ld(ledger):
+    ledger.config.update(site_url=SITE, showcase=[{
+        "name": '<img src=x onerror="alert(1)">', "url": "https://x.example/?a=1&b=<2>",
+        "description": "</script><script>alert(1)</script> & more"}])
+    ledger.publish()
+    html = (ledger.out / "index.html").read_text()
+    page = PageElements(html)
+    assert not any(tag == "img" for tag, _ in page.elements)
+    assert len([tag for tag, _ in page.elements if tag == "script"]) == 1  # the JSON-LD block only
+    item = json_ld(html)["@graph"][1]["itemListElement"][0]["item"]
+    assert item["description"] == "</script><script>alert(1)</script> & more"
+    assert item["url"] == "https://x.example/?a=1&b=<2>"
+
+
+@pytest.mark.parametrize("unsafe", [
+    {"showcase": [{"name": "A", "description": "d", "url": "javascript:alert(1)"}]},
+    {"showcase": [{"name": "A", "description": "d", "repo": "https://u:p@github.com/x"}]},
+    {"showcase": [{"name": "A", "description": "d", "primary_host": "private.example"}]},
+    {"showcase": [{"name": "A", "description": "d", "type": "Organization"}]},
+    {"showcase": [{"name": "A", "description": "d"}, {"name": "A", "description": "e"}]},
+    {"showcase": [{"name": "A"}]},
+    {"site_url": "ftp://ledger.example/"},
+    {"site_url": "https://ledger.example/?utm_source=x"},
+])
+def test_invalid_showcase_or_site_url_fails_before_fetch(ledger, unsafe):
+    ledger.config.update(unsafe)
+    with pytest.raises(ValueError):
+        ledger.publish()
+    assert not ledger.requests and not ledger.out.exists()

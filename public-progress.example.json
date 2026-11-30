@@ -1,15 +1,49 @@
 {
   "title": "The monthly ledger",
+  "page_title": "Robin Ellis's side projects and what they earn",
   "subtitle": "A fictional portfolio on the way to earning a full-time income.",
+  "description": "Try Robin Ellis's live side projects (zine printing, tide times, knitting patterns) and see what they earn each month.",
+  "site_url": "https://ledger.example/",
   "owner": "Robin Ellis",
   "currency_symbol": "£",
   "target": 6000,
   "projects": [
-    {"slug": "folio-press", "name": "Folio Press", "link": "https://folio.example"},
-    {"slug": "tidetable", "name": "Tide Table", "link": "https://tidetable.example"},
+    {
+      "slug": "folio-press",
+      "name": "Folio Press",
+      "link": "https://folio.example"
+    },
+    {
+      "slug": "tidetable",
+      "name": "Tide Table",
+      "link": "https://tidetable.example"
+    },
     "stitchbook"
   ],
   "show_other": true,
   "measurement_note": "Revenue the tracker records from ad networks and payments, in GBP, before costs.",
-  "output_dir": "public-progress-site"
+  "output_dir": "public-progress-site",
+  "showcase_title": "Try the projects",
+  "showcase_intro": "Each link goes straight to the live project.",
+  "showcase": [
+    {
+      "category": "Publishing",
+      "name": "Folio Press",
+      "url": "https://folio.example/",
+      "repo": "https://code.example/robin/folio-press",
+      "description": "Print-ready zines from a folder of Markdown, for small publishers and writers."
+    },
+    {
+      "category": "Publishing",
+      "name": "Tide Table",
+      "url": "https://tidetable.example/",
+      "type": "WebSite",
+      "description": "Tide times and safe swimming windows for UK beaches."
+    },
+    {
+      "category": "Apps",
+      "name": "Stitchbook",
+      "description": "A pattern notebook for knitters, in private beta."
+    }
+  ]
 }

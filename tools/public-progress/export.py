@@ -16,7 +16,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from page import render
+from page import render, robots_txt, sitemap_xml
 
 DEFAULT_NOTE = "Revenue the tracker records from ad networks and payments, in GBP, before costs."
 # Some trackers use the primary host or a URL as the project's display name.
@@ -60,11 +60,14 @@ def load_config(path):
     cfg = object_fields(json.loads(path.read_text(encoding="utf-8")), {
         "title", "subtitle", "owner", "currency_symbol", "target", "projects", "show_other",
         "output_dir", "tracker_url", "measurement_note", "analytics_snippet",
+        "page_title", "description", "site_url", "showcase_title", "showcase_intro", "showcase",
     }, "config")
     for key, default in (("title", "Revenue progress"), ("currency_symbol", "£"),
                          ("measurement_note", DEFAULT_NOTE), ("output_dir", "public-progress-site")):
         cfg[key] = string(cfg.get(key, default), key)
-    for key in ("subtitle", "owner", "analytics_snippet"):
+    cfg["page_title"] = string(cfg.get("page_title", cfg["title"]), "page_title")
+    cfg["showcase_title"] = string(cfg.get("showcase_title", "Projects"), "showcase_title")
+    for key in ("subtitle", "owner", "analytics_snippet", "description", "showcase_intro"):
         if not isinstance(cfg.setdefault(key, ""), str):
             raise ValueError(f"{key} must be text")
     if number(cfg.get("target"), "target") is not None and cfg["target"] <= 0:
@@ -88,7 +91,41 @@ def load_config(path):
             flag(item.get(key, False), key)
         by_slug[slug] = item
     cfg["projects"] = by_slug
+    if cfg.get("site_url") is not None:
+        site = http_url(cfg["site_url"], "site_url")
+        if urlsplit(site).query or urlsplit(site).fragment:
+            raise ValueError("site_url cannot contain a query or fragment")
+        cfg["site_url"] = site if site.endswith("/") else site + "/"
+    cfg["showcase"] = load_showcase(cfg.get("showcase", []))
     return cfg
+
+
+SCHEMA_TYPES = {"WebApplication", "WebSite", "VideoGame", "SoftwareApplication", "MobileApplication"}
+
+
+def load_showcase(items):
+    """Projects to point readers at. Every field is typed by hand: nothing here comes from the tracker."""
+    if not isinstance(items, list):
+        raise ValueError("showcase must be a list of projects")
+    shown, names = [], set()
+    for item in items:
+        object_fields(item, {"name", "description", "url", "repo", "category", "type"}, "showcase project")
+        name = string(item.get("name"), "showcase name")
+        if name in names:
+            raise ValueError("Each showcase project name must be unique")
+        names.add(name)
+        project = {"name": name, "description": string(item.get("description"), "showcase description")}
+        for key in ("url", "repo"):
+            if item.get(key) is not None:
+                project[key] = http_url(item[key], f"showcase {key}")
+        if item.get("category") is not None:
+            project["category"] = string(item["category"], "showcase category")
+        kind = item.get("type", "WebApplication" if "url" in project else "SoftwareApplication")
+        if kind not in SCHEMA_TYPES:
+            raise ValueError(f"showcase type must be one of {', '.join(sorted(SCHEMA_TYPES))}")
+        project["type"] = kind
+        shown.append(project)
+    return shown
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -232,6 +269,9 @@ def export(config_path, base_url=None):
         history = update_history(output / "history.json", progress)
         files = {"history.json": json_text(history), "progress.json": json_text(progress),
                  "index.html": render(cfg, progress, history)}
+        if cfg.get("site_url"):
+            files["robots.txt"] = robots_txt(cfg["site_url"])
+            files["sitemap.xml"] = sitemap_xml(cfg["site_url"], progress["updated"])
         for name, content in files.items():
             (stage / name).write_text(content, encoding="utf-8")
         # Replace complete files, with the self-contained public page becoming visible last.
