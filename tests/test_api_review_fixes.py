@@ -54,7 +54,7 @@ def test_a_body_must_say_it_is_json(client):
 
 def test_the_console_and_scripts_can_still_write(client):
     action = propose(client)
-    same_origin = {"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"}
+    same_origin = {"Origin": "http://127.0.0.1:8765", "Sec-Fetch-Site": "same-origin"}
 
     from_console = client.post("/api/projects", json={"name": "From the console"}, headers=same_origin)
     no_body = client.post(f"/api/actions/{action['id']}/approve", headers=same_origin)
@@ -662,10 +662,10 @@ def test_portfolio_tasks_are_seeded_once(tmp_path):
         {"title": ""}, "nonsense"]}}
     write_seed(tmp_path / "seed", growth=growth)
 
-    with TestClient(make_app(tmp_path)) as first:
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1:8765") as first:
         seeded = [t for t in first.get("/api/tasks").json()["items"] if t["project"] is None]
         first.delete(f"/api/tasks/{seeded[0]['id']}")
-    with TestClient(make_app(tmp_path)) as restarted:
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1:8765") as restarted:
         after = [t for t in restarted.get("/api/tasks").json()["items"] if t["project"] is None]
 
     assert [(t["title"], t["lane"], t["owner"]) for t in seeded] == [("Enter the domain renewals", "now", "owner")]

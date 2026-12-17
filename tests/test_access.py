@@ -23,7 +23,7 @@ def tracker(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ACCESS_TOKEN", "example-operator")
     monkeypatch.setattr(config, "AGENT_TOKEN", "example-worker")
     monkeypatch.setattr(config, "OWNER_KEY", KEY)
-    with TestClient(make_app(tmp_path), headers=OWNER) as client:
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1:8765", headers=OWNER) as client:
         yield client
 
 
@@ -41,8 +41,18 @@ def test_unsafe_start_refuses_before_creating_the_database(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.8", "localhost", "::1"])
 def test_tokenless_loopback_can_serve(tmp_path, host):
-    with TestClient(create_app(bind_host=host, db_path=tmp_path / "tracker.db", collect=False)) as client:
+    with TestClient(create_app(bind_host=host, db_path=tmp_path / "tracker.db", collect=False),
+                    base_url="http://127.0.0.1:8765") as client:
         assert client.get("/health").status_code == 200
+
+
+def test_tokenless_server_refuses_a_rebound_host(tmp_path):
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1:8765") as client:
+        response = client.get("/api/projects", headers={"Host": "rebound.example:8765",
+                                                       "Sec-Fetch-Site": "same-origin"})
+
+    assert response.status_code == 403
+    assert "host" in response.json()["detail"]
 
 
 @pytest.mark.parametrize("owner", ["", "same"])

@@ -80,7 +80,7 @@ def make_app(tmp_path: Path, seeded: bool = True):
 @pytest.fixture
 def client(tmp_path):
     """An operator-configured test portfolio with four projects and an explicit model budget."""
-    with TestClient(make_app(tmp_path)) as test_client:
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1:8765") as test_client:
         test_client.post("/api/agent/budget", json={"weekly_usd": 100}).raise_for_status()
         yield test_client
 
@@ -88,7 +88,7 @@ def client(tmp_path):
 @pytest.fixture
 def empty(tmp_path):
     """A client on an app with no seed files at all."""
-    with TestClient(make_app(tmp_path, seeded=False)) as test_client:
+    with TestClient(make_app(tmp_path, seeded=False), base_url="http://127.0.0.1:8765") as test_client:
         yield test_client
 
 

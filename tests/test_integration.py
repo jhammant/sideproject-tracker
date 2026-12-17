@@ -64,11 +64,13 @@ def test_the_demo_seed_loads_whole_and_a_second_start_adds_nothing(tmp_path):
     path = tmp_path / "demo.db"
 
     # Act: start twice on the same database
-    with TestClient(create_app(bind_host="127.0.0.1", db_path=path, seed_dir=SEED, collect=False)) as client:
+    with TestClient(create_app(bind_host="127.0.0.1", db_path=path, seed_dir=SEED, collect=False),
+                    base_url="http://127.0.0.1:8765") as client:
         first, report = counts(path), client.app.state.seed
         catalogue = client.get("/api/patterns").json()
         off = client.get("/api/projects/shed-swap").json()["project"]["agent_mode"]
-    with TestClient(create_app(bind_host="127.0.0.1", db_path=path, seed_dir=SEED, collect=False)) as client:
+    with TestClient(create_app(bind_host="127.0.0.1", db_path=path, seed_dir=SEED, collect=False),
+                    base_url="http://127.0.0.1:8765") as client:
         second, again = counts(path), client.app.state.seed
 
     # Assert
@@ -134,7 +136,8 @@ def test_pulse_says_how_many_untracked_hosts_were_already_ignored(conn, monkeypa
 
 @pytest.fixture
 def client(tmp_path):
-    with TestClient(create_app(bind_host="127.0.0.1", db_path=tmp_path / "sp.db", seed_dir=SEED, collect=False)) as c:
+    with TestClient(create_app(bind_host="127.0.0.1", db_path=tmp_path / "sp.db", seed_dir=SEED, collect=False),
+                    base_url="http://127.0.0.1:8765") as c:
         yield c
 
 

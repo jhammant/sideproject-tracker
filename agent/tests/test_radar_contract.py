@@ -109,7 +109,7 @@ class TrackerCase(unittest.TestCase):
             radar_pages.clear_cache()
             self.addCleanup(radar_pages.clear_cache)
         self.client = TestClient(create_app(bind_host="127.0.0.1", db_path=self.db, seed_dir=folder / "seed", static_dir=folder / "seed",
-                                            collect=False))
+                                            collect=False), base_url="http://127.0.0.1:8765")
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
         self.now = datetime.now(timezone.utc)

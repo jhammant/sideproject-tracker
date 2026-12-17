@@ -32,7 +32,7 @@ def test_a_request_needs_the_token_as_bearer_or_basic_password(header, expected,
 
 
 def test_without_a_token_loopback_is_open(tmp_path):
-    with TestClient(make_app(tmp_path)) as client:
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1:8765") as client:
         assert client.get("/api/overview").status_code == 200
 
 
@@ -41,7 +41,7 @@ def test_the_app_asks_for_the_token_including_on_health(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ACCESS_TOKEN", "right")
 
     # Act
-    with TestClient(make_app(tmp_path)) as client:
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1:8765") as client:
         health = client.get("/health")
         refused = client.get("/api/overview")
         console = client.get("/")

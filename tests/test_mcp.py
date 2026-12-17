@@ -185,7 +185,8 @@ def test_access_and_transport_errors(client):
 
 
 def test_loopback_preserves_tokenless_behavior(tmp_path):
-    with TestClient(create_app(tmp_path / "db", tmp_path, bind_host="127.0.0.1", collect=False)) as local:
+    with TestClient(create_app(tmp_path / "db", tmp_path, bind_host="127.0.0.1", collect=False),
+                    base_url="http://127.0.0.1:8765") as local:
         tools = rpc(local, "tools/list", headers={})["result"]["tools"]
         assert {t["name"] for t in tools} == SHARED | DECISIONS
         log = call(local, "log_action", headers={}, title="Checked", evidence="Inspected the console")

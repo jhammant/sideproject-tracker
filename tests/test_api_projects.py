@@ -64,7 +64,7 @@ def test_ignore_entries_never_reach_the_inbox(client):
 
 def test_restarting_changes_nothing_owner_changed(tmp_path):
     # Arrange: first start, then the owner edits a project, deletes another, removes a host and clears the seeded tasks.
-    with TestClient(make_app(tmp_path)) as first:
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1:8765") as first:
         first.patch("/api/projects/pailpal", json={"name": "Bin Minder (mine)", "north_star": "subscribers"})
         first.delete("/api/projects/minigame")
         host_id = sql(first, "SELECT id FROM project_hosts WHERE host = 'pailpal.app'")[0]["id"]
@@ -76,7 +76,7 @@ def test_restarting_changes_nothing_owner_changed(tmp_path):
                   for table in ("projects", "project_hosts", "costs", "goals", "experiments", "tasks", "patterns")}
 
     # Act: start again on the same database and seed files.
-    with TestClient(make_app(tmp_path)) as second:
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1:8765") as second:
         after = {table: sql(second, f"SELECT COUNT(*) AS n FROM {table}")[0]["n"] for table in before}
         page = second.get("/api/projects/pailpal").json()
         slugs = [p["slug"] for p in second.get("/api/projects").json()["projects"]]
@@ -96,14 +96,14 @@ def test_restarting_changes_nothing_owner_changed(tmp_path):
 
 
 def test_new_seed_entries_arrive_on_the_next_start(tmp_path):
-    with TestClient(make_app(tmp_path)):
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1:8765"):
         pass
     more = json.loads(json.dumps(SEED_PROJECTS))
     more["projects"].append({"slug": "quillmate", "name": "Hey Quillmate", "kind": "site", "hosts": ["quillmate.example"]})
     more["projects"][1]["hosts"].append("play.example.com")
     write_seed(tmp_path / "seed", projects=more)
 
-    with TestClient(make_app(tmp_path)) as second:
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1:8765") as second:
         projects = {p["slug"]: p for p in second.get("/api/projects").json()["projects"]}
 
     assert projects["quillmate"]["hosts"] == ["quillmate.example"]
@@ -128,7 +128,7 @@ def test_missing_or_broken_seed_files_never_stop_the_app(tmp_path, files):
     app = make_app(tmp_path, seeded=False)
     app.state.seed_dir = seed_dir
 
-    with TestClient(app) as started:
+    with TestClient(app, base_url="http://127.0.0.1:8765") as started:
         overview = started.get("/api/overview")
         projects = started.get("/api/projects").json()["projects"]
 

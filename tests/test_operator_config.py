@@ -68,7 +68,7 @@ def test_startup_migrates_legacy_actors_defaults_and_child_rows(tmp_path):
                      "VALUES(1,'test','t','t',?)", (json.dumps(reviews),))
 
     for _ in range(2):
-        with TestClient(make_app(tmp_path, seeded=False)) as console:
+        with TestClient(make_app(tmp_path, seeded=False), base_url="http://127.0.0.1:8765") as console:
             assert console.get("/health").status_code == 200
         with db.session(tmp_path / "test.db") as conn:
             assert [r[0] for r in conn.execute("SELECT owner FROM tasks ORDER BY id")] == ["owner", "agent"]

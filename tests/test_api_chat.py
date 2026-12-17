@@ -111,10 +111,10 @@ def test_a_conversation_is_still_there_after_a_restart(tmp_path, models):
     from chat_support import with_chat
     from test_api_support import make_app
     models(first=[says("Kept.")])
-    with TestClient(with_chat(make_app(tmp_path))) as before:
+    with TestClient(with_chat(make_app(tmp_path)), base_url="http://127.0.0.1:8765") as before:
         cid = before.post("/api/chat", json={"message": "Remember this"}).json()["conversation_id"]
 
-    with TestClient(with_chat(make_app(tmp_path))) as after:
+    with TestClient(with_chat(make_app(tmp_path)), base_url="http://127.0.0.1:8765") as after:
         read = after.get(f"/api/chat/conversations/{cid}").json()
 
     assert [m["content"] for m in read["messages"]] == ["Remember this", "Kept."]

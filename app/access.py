@@ -3,6 +3,7 @@ import base64
 import hmac
 from contextvars import ContextVar
 from ipaddress import ip_address
+from urllib.parse import urlsplit
 
 from click import get_current_context
 from fastapi import HTTPException, Request
@@ -70,6 +71,26 @@ def validate_bind(host: str | None) -> None:
     if config.REQUIRE_TOKEN or not loopback:
         raise RuntimeError("Set SP_ACCESS_TOKEN before starting with a non-loopback or unknown bind address "
                            "or SP_REQUIRE_TOKEN=1. For local use, run make run on 127.0.0.1.")
+
+
+def allowed_host(host: str) -> bool:
+    """Only loopback names and the configured console host may address the tracker."""
+    try:
+        hostname = urlsplit(f"//{host.strip()}").hostname
+        configured = urlsplit(config.SITE_URL).hostname
+    except ValueError:
+        return False
+    if not hostname:
+        return False
+    hostname = hostname.rstrip(".").lower()
+    if configured and hostname == configured.rstrip(".").lower():
+        return True
+    if hostname == "localhost":
+        return True
+    try:
+        return ip_address(hostname).is_loopback
+    except ValueError:
+        return False
 
 
 def credential(headers, *, bearer_only=False) -> str | None:

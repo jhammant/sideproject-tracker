@@ -92,5 +92,5 @@ def models(monkeypatch):
 @pytest.fixture
 def client(tmp_path):
     """A client on a seeded app (four projects, a small catalogue, growth content for pailpal) with the chat."""
-    with TestClient(with_chat(make_app(tmp_path))) as test_client:
+    with TestClient(with_chat(make_app(tmp_path)), base_url="http://127.0.0.1:8765") as test_client:
         yield test_client

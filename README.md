@@ -10,8 +10,9 @@ until you enable scheduling with `SP_COLLECT=1`. Gaffer runs separately and uses
 ![The Overview page](docs/screenshot-overview.png)
 
 > **Local and remote access.** `make run` listens on `127.0.0.1:8765` and works without a token. Any
-> non-loopback bind requires `SP_ACCESS_TOKEN` at startup. Set `SP_REQUIRE_TOKEN=1` behind a reverse proxy
-> or tunnel, even on loopback. On a network, use HTTPS or a private encrypted connection.
+> non-loopback bind requires `SP_ACCESS_TOKEN` at startup. Requests must use a loopback `Host` or the host in
+> `SP_SITE_URL`, which blocks DNS-rebinding requests for other hostnames. Set `SP_REQUIRE_TOKEN=1` behind a reverse
+> proxy or tunnel, even on loopback. On a network, use HTTPS or a private encrypted connection.
 
 The operator signs in with any browser username and the access token as the password, or uses it as a Bearer
 token. Every route, including `/health`, requires authentication when configured. Give Gaffer, the `sp` CLI

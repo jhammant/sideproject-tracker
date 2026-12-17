@@ -35,7 +35,8 @@ def tracker(tmp_path, monkeypatch):
     cli.chmod(0o755)
     app = create_app(bind_host="127.0.0.1", db_path=tmp_path / "tracker.db", seed_dir=tmp_path / "seed",
                      collect=False)
-    with TestClient(app, headers={"Authorization": "Bearer test-operator"}) as client:
+    with TestClient(app, base_url="http://127.0.0.1:8765",
+                    headers={"Authorization": "Bearer test-operator"}) as client:
         def call(method, path, body=None):
             response = client.request(method, path, json=body, headers={"Authorization": "Bearer test-worker"})
             return response.status_code, response.json()

@@ -138,9 +138,9 @@ def test_the_scheduler_starts_only_when_asked(tmp_path, monkeypatch):
     on = make_app(tmp_path, seeded=False)
     on.state.collect = True
 
-    with TestClient(off):
+    with TestClient(off, base_url="http://127.0.0.1:8765"):
         pass
-    with TestClient(on):
+    with TestClient(on, base_url="http://127.0.0.1:8765"):
         pass
 
     assert started == [1]
@@ -149,7 +149,7 @@ def test_the_scheduler_starts_only_when_asked(tmp_path, monkeypatch):
 def test_each_app_uses_its_own_database_and_hands_config_back(tmp_path):
     before = config.DB_PATH
 
-    with TestClient(make_app(tmp_path, seeded=False)) as started:
+    with TestClient(make_app(tmp_path, seeded=False), base_url="http://127.0.0.1:8765") as started:
         inside = config.DB_PATH
         started.post("/api/projects", json={"name": "Only here"})
 
@@ -270,7 +270,7 @@ def site(tmp_path):
     (static / "js" / "app.js").write_text("export const ok = true;")
     (static / "style.css").write_text("body{}")
     (tmp_path / "secret.txt").write_text("outside the static directory")
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1:8765") as test_client:
         yield test_client
 
 
