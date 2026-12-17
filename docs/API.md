@@ -13,15 +13,16 @@ running instance: every response below was copied from one (a small demo databas
 - Loopback can run without credentials. Any other bind, an unknown bind, or `SP_REQUIRE_TOKEN=1`
   requires an operator `SP_ACCESS_TOKEN` before the database or collectors start. Set the flag when a
   reverse proxy or tunnel exposes a loopback listener.
-- Once configured, every read and write, including the console, static files, OpenAPI and `/health`,
+- Every request must use a loopback `Host` or the host in `SP_SITE_URL`; other hosts receive `403`.
+  Once configured, every read and write, including the console, static files, OpenAPI and `/health`,
   requires authentication. The browser accepts any Basic username with the operator token as password.
   Scripts send `Authorization: Bearer $SP_ACCESS_TOKEN` for operator access. Automation uses
   `Authorization: Bearer $SP_AGENT_TOKEN`. Missing or invalid credentials receive `401`.
 - The agent credential can read, record actions, propose work, update tasks and report runs. Operator
   settings, project authority, budgets, pause/resume, scope, delegated limits and approval decisions are
   operator-only (`403` for Gaffer). Spending approvals still require `X-Owner-Key`. The operator-only routes and protected fields are listed in `app/access.py`.
-  On ordinary work routes the tracker also enforces the current project mode and scope when Gaffer changes
-  actions. Gaffer may add to a recorded run cost. Only the operator can correct it downward. Actions record the creating credential as `actor` (`owner` or `gaffer`).
+  Ordinary project writes, including MCP task writes, enforce the current project mode and scope. Planning deletes,
+  paid chat and forced demand searches are operator-only. Gaffer may add to a recorded run cost. Only the operator can correct it downward. Actions record the creating credential as `actor` (`owner` or `gaffer`).
   Historical and tokenless actions have a null actor. The SQLite `api_audit` table records the credential,
   time, method and path for successful database writes. Authors used by domain rules remain `owner` and `agent`.
 - Send bodies with `Content-Type: application/json` (`415` otherwise). Browser writes from another origin
@@ -1160,7 +1161,7 @@ Five resources with the same four routes. `{res}` is one of `goals`, `tasks`, `n
 | `GET /api/{res}` | Every row; `?project={slug}` for one project | `200 {"items": [...]}` |
 | `POST /api/{res}` | Create | `201` the row |
 | `PATCH /api/{res}/{id}` | Change the fields sent | `200` the row |
-| `DELETE /api/{res}/{id}` | Delete | `200 {"deleted": id}` |
+| `DELETE /api/{res}/{id}` | Delete, operator only | `200 {"deleted": id}`; `403` for Gaffer |
 
 In a body, `project` is a slug, or `null` / left out for a portfolio-wide row (experiments must have a project).
 Every row comes back with `project_id`, `project` (slug or `null`) and `project_name`. `PATCH` may move a row to
