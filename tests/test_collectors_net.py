@@ -59,6 +59,53 @@ def test_fetch_follows_redirects_and_reports_where_it_ended():
     assert site.requests[0].headers["user-agent"] == config.USER_AGENT
 
 
+def test_fetch_pins_every_hop_to_the_address_it_validated():
+    answers = {"example.com": iter([["93.184.216.34"], ["127.0.0.1"]]),
+               "www.example.com": iter([["93.184.216.35"], ["127.0.0.1"]])}
+    lookups, connected = [], []
+
+    def resolve(host):
+        lookups.append(host)
+        return next(answers[host])
+
+    def handler(request):
+        pinned = request.extensions.get("pinned_address")
+        connected.append(pinned or net.addresses(request.url.host)[0])
+        if request.url.host == "example.com":
+            return httpx.Response(302, headers={"location": "https://www.example.com/home"})
+        return httpx.Response(200, text="ok")
+
+    net.set_resolver(resolve)
+    net.set_transport(httpx.MockTransport(handler))
+    try:
+        with net.client() as http:
+            got = net.fetch(http, "https://example.com/")
+    finally:
+        net.set_resolver(None)
+
+    assert got.ok and got.redirects == 1
+    assert connected == ["93.184.216.34", "93.184.216.35"]
+    assert lookups == ["example.com", "www.example.com"]
+
+
+def test_real_transport_connects_to_the_pin_without_changing_the_request_host(monkeypatch):
+    connected = []
+
+    def connect(address, *args, **kwargs):
+        connected.append(address)
+        raise OSError("stop before any network traffic")
+
+    monkeypatch.setattr(net.socket, "create_connection", connect)
+    request = httpx.Request("GET", "https://example.com/", extensions={"pinned_address": "93.184.216.34"})
+
+    with net._PinnedTransport(httpx.Limits()) as transport:
+        with pytest.raises(httpx.ConnectError):
+            transport.handle_request(request)
+
+    assert connected == [("93.184.216.34", 443)]
+    assert request.url.host == "example.com" and request.headers["Host"] == "example.com"
+
+
 @pytest.mark.parametrize("target", [
     "http://localhost:8080/admin", "http://127.0.0.1/", "http://10.20.30.221:8400/", "https://portal.your-tailnet.ts.net/",
     "https://test-cone-bell.loom.home.example/", "http://[::1]/",

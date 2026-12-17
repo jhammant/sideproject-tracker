@@ -5,13 +5,15 @@ Tests call `set_transport(httpx.MockTransport(handler))`; every client made by `
 a `Fetched` with `error` set. Redirects are followed by hand so each hop can be checked against the
 hosts we never talk to (SP_PRIVATE_DOMAINS, tailnet, localhost, raw IPs), and each hop's name is resolved first: a
 public-looking name that points at a private, loopback, link-local or carrier-NAT address is not requested.
-(The check and the connection are two look-ups, so a name whose answer changes in between is not caught.)
+Each connection is pinned to the address that check accepted, while the original hostname remains in the URL, Host
+header and TLS SNI.
 """
 import ipaddress
 import re
 import socket
 import time
 import zlib
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 import httpx
@@ -77,12 +79,12 @@ def resolves_privately(host: str) -> bool:
 
 def public_address(host: str) -> str | None:
     """Where to connect for `host`: one of its addresses once all of them are known to be public, so the
-    connection goes to what was checked. None when any is private or it does not resolve. The name itself when
-    nothing is looked up (fake transport)."""
+    connection goes to what was checked. None when any is private. The name itself when it does not resolve or
+    nothing is looked up (fake transport), leaving the ordinary request error in place."""
     try:
         found = addresses(host)
     except OSError:
-        return None
+        return host
     if not found:
         return host
     if not ALLOW_PRIVATE and any(not is_public(a) for a in found):
@@ -90,13 +92,45 @@ def public_address(host: str) -> str | None:
     return next((a for a in found if ":" not in a), found[0])
 
 
+_pinned: ContextVar[tuple[str, str] | None] = ContextVar("collector_pinned_address", default=None)
+
+
+class _PinnedBackend:
+    def __init__(self, backend):
+        self._backend = backend
+
+    def connect_tcp(self, host, port, **kwargs):
+        pinned = _pinned.get()
+        if pinned and pinned[0] == host:
+            host = pinned[1]
+        return self._backend.connect_tcp(host, port, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._backend, name)
+
+
+class _PinnedTransport(httpx.HTTPTransport):
+    def __init__(self, limits):
+        super().__init__(limits=limits)
+        self._pool._network_backend = _PinnedBackend(self._pool._network_backend)
+
+    def handle_request(self, request):
+        address = request.extensions.get("pinned_address")
+        token = _pinned.set((request.url.host, address) if address else None)
+        try:
+            return super().handle_request(request)
+        finally:
+            _pinned.reset(token)
+
+
 def client(timeout: float = TIMEOUT) -> httpx.Client:
+    limits = httpx.Limits(max_connections=20, max_keepalive_connections=10)
     return httpx.Client(
-        transport=_transport,
+        transport=_transport or _PinnedTransport(limits),
         timeout=httpx.Timeout(timeout),
         follow_redirects=False,           # fetch() follows them itself
         headers={"User-Agent": config.USER_AGENT, "Accept": "*/*"},
-        limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        limits=limits,
     )
 
 
@@ -200,9 +234,14 @@ def fetch(http: httpx.Client, url: str, *, max_bytes: int = MAX_BYTES, method: s
             if not trackable(request.url.host):
                 out.error = f"blocked host: {request.url.host}"
                 return out
-            if resolves_privately(request.url.host):
+            address = public_address(request.url.host)
+            if address is None:
                 out.error = f"blocked host: {request.url.host} resolves to a private address"
                 return out
+            if address != request.url.host:
+                request.extensions["pinned_address"] = address
+            else:
+                request.extensions.pop("pinned_address", None)
             response = http.send(request, stream=True)
             out.final_url = str(response.url)
             nxt = response.next_request if response.is_redirect else None
