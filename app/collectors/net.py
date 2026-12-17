@@ -80,7 +80,7 @@ def resolves_privately(host: str) -> bool:
 def public_address(host: str) -> str | None:
     """Where to connect for `host`: one of its addresses once all of them are known to be public, so the
     connection goes to what was checked. None when any is private. The name itself when it does not resolve or
-    nothing is looked up (fake transport), leaving the ordinary request error in place."""
+    nothing is looked up (fake transport); fetch turns a real lookup failure into a connection error without sending."""
     try:
         found = addresses(host)
     except OSError:
@@ -237,6 +237,9 @@ def fetch(http: httpx.Client, url: str, *, max_bytes: int = MAX_BYTES, method: s
             address = public_address(request.url.host)
             if address is None:
                 out.error = f"blocked host: {request.url.host} resolves to a private address"
+                return out
+            if address == request.url.host and _transport is None:
+                out.error = "connect: name resolution failed"
                 return out
             if address != request.url.host:
                 request.extensions["pinned_address"] = address

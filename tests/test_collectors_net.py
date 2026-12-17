@@ -106,6 +106,21 @@ def test_real_transport_connects_to_the_pin_without_changing_the_request_host(mo
     assert request.url.host == "example.com" and request.headers["Host"] == "example.com"
 
 
+def test_a_failed_validation_lookup_never_falls_through_to_another_resolver(monkeypatch):
+    attempted = []
+    net.set_transport(None)
+    net.set_resolver(lambda host: (_ for _ in ()).throw(OSError("not resolved")))
+    monkeypatch.setattr(net._PinnedTransport, "handle_request", lambda self, request: attempted.append(request))
+    try:
+        with net.client() as http:
+            got = net.fetch(http, "https://gone.example.com/")
+    finally:
+        net.set_resolver(None)
+
+    assert got.error == "connect: name resolution failed"
+    assert attempted == []
+
+
 @pytest.mark.parametrize("target", [
     "http://localhost:8080/admin", "http://127.0.0.1/", "http://10.20.30.221:8400/", "https://portal.your-tailnet.ts.net/",
     "https://test-cone-bell.loom.home.example/", "http://[::1]/",
