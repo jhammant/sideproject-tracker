@@ -27,7 +27,7 @@ def list_inbox(state: Literal["new", "assigned", "ignored", "all"] = "new", kind
 def assign(item_id: int, body: schemas.InboxAssign, conn=Conn):
     found = item_or_404(conn, item_id)
     if body.project:
-        project = project_or_404(conn, body.project)
+        project = project_or_404(conn, body.project, write=True)
     else:
         try:
             fields = schemas.ProjectCreate(**{**inbox.new_project_defaults(found), **body.create})

@@ -208,3 +208,71 @@ def test_agent_execution_of_owner_logged_work_obeys_current_project_mode(tracker
     tracker.patch("/api/projects/pailpal", json={"agent_mode": "off"}).raise_for_status()
     path = f"/api/actions/{work['id']}"
     assert tracker.patch(path, headers=GAFFER, json={"status": "done"}).status_code == 403
+
+
+@pytest.mark.parametrize("method,path,body", [
+    ("PATCH", "/api/projects/pailpal", {"name": "Renamed by worker"}),
+    ("POST", "/api/projects/pailpal/hosts", {"host": "worker.example"}),
+    ("POST", "/api/projects/pailpal/metrics", {"metric": "subscribers", "value": 10}),
+    ("PATCH", "/api/projects/pailpal/patterns/sitemap", {"manual_state": "yes"}),
+])
+def test_agent_cannot_write_an_off_project(tracker, method, path, body):
+    tracker.patch("/api/projects/pailpal", json={"agent_mode": "off"}).raise_for_status()
+
+    response = tracker.request(method, path, json=body, headers=GAFFER)
+
+    assert response.status_code == 403, response.text
+
+
+def test_agent_cannot_change_or_remove_hosts_on_an_off_project(tracker):
+    host = sql(tracker, "SELECT id FROM project_hosts WHERE host = 'pailpal.example'")[0]
+    tracker.patch("/api/projects/pailpal", json={"agent_mode": "off"}).raise_for_status()
+
+    changed = tracker.patch(f"/api/hosts/{host['id']}", json={"probe": False}, headers=GAFFER)
+    deleted = tracker.delete(f"/api/hosts/{host['id']}", headers=GAFFER)
+
+    assert (changed.status_code, deleted.status_code) == (403, 403)
+    assert sql(tracker, "SELECT probe FROM project_hosts WHERE id = ?", (host["id"],)) == [{"probe": 1}]
+
+
+PLANNING_BODIES = {
+    "goals": {"title": "Worker goal", "metric": "subscribers", "target": 20},
+    "tasks": {"title": "Worker task"},
+    "notes": {"title": "Worker note"},
+    "experiments": {"title": "Worker experiment"},
+    "costs": {"item": "Worker cost", "amount_gbp": 5, "period": "month"},
+}
+
+
+@pytest.mark.parametrize("resource", list(PLANNING_BODIES))
+def test_agent_planning_writes_obey_project_mode(tracker, resource):
+    body = {"project": "pailpal", **PLANNING_BODIES[resource]}
+    made = tracker.post(f"/api/{resource}", json=body).json()
+    tracker.patch("/api/projects/pailpal", json={"agent_mode": "off"}).raise_for_status()
+
+    created = tracker.post(f"/api/{resource}", json=body, headers=GAFFER)
+    changed = tracker.patch(f"/api/{resource}/{made['id']}", json={"project": "pailpal"}, headers=GAFFER)
+    deleted = tracker.delete(f"/api/{resource}/{made['id']}", headers=GAFFER)
+
+    assert (created.status_code, changed.status_code, deleted.status_code) == (403, 403, 403)
+    assert len(tracker.get(f"/api/{resource}?project=pailpal").json()["items"]) >= 1
+
+
+@pytest.mark.parametrize("resource", list(PLANNING_BODIES))
+def test_only_operator_can_delete_planning_rows(tracker, resource):
+    made = tracker.post(f"/api/{resource}", json={"project": "pailpal", **PLANNING_BODIES[resource]}).json()
+
+    denied = tracker.delete(f"/api/{resource}/{made['id']}", headers=GAFFER)
+    allowed = tracker.delete(f"/api/{resource}/{made['id']}")
+
+    assert denied.status_code == 403 and allowed.status_code == 200
+
+
+def test_agent_project_writes_obey_earning_scope(tracker):
+    tracker.post("/api/agent/scope", json={"focus": "earning"}).raise_for_status()
+
+    renamed = tracker.patch("/api/projects/minigame", json={"name": "Out of scope"}, headers=GAFFER)
+    tasked = tracker.post("/api/tasks", json={"project": "minigame", "title": "Out of scope"}, headers=GAFFER)
+
+    assert (renamed.status_code, tasked.status_code) == (403, 403)
+    assert tracker.get("/api/projects/minigame").json()["project"]["name"] == "Mini Game"

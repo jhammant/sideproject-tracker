@@ -8,7 +8,7 @@ from pydantic import Field, StringConstraints
 
 from . import access, db
 from .api import agent as actions, projects, schemas
-from .api.common import audit_write, project_id_for, project_or_404, row_or_404, sent
+from .api.common import audit_write, authorize_project_id, project_id_for, project_or_404, row_or_404, sent
 from .logic import chat_tools, planning, portfolio, revenue
 
 
@@ -128,7 +128,7 @@ def list_tasks(c, args):
 @tool("POST", "/api/tasks", schemas.TaskCreate)
 def add_task(c, args):
     """Create a portfolio or project task. The default lane is next. The owner field assigns the work."""
-    return planning.create(c.conn, "tasks", args.model_dump(), project_id_for(c.conn, args.project))
+    return planning.create(c.conn, "tasks", args.model_dump(), project_id_for(c.conn, args.project, write=True))
 
 
 @tool("PATCH", "/api/tasks/{row_id}", TaskUpdate)
@@ -136,6 +136,7 @@ def update_task(c, args):
     """Change a task's lane, detail or both by task_id. Moving to done records its completion time."""
     changes = sent(args)
     row = row_or_404(c.conn, "tasks", changes.pop("task_id"), "task")
+    authorize_project_id(c.conn, row["project_id"])
     if not changes:
         raise HTTPException(422, "supply a lane or detail to update")
     return planning.change(c.conn, "tasks", row, changes)

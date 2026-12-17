@@ -5,7 +5,7 @@ from .. import db
 from ..logic import agent, catalogue, planning, portfolio, profile, projects as project_logic, tills
 from ..logic.util import get_setting, tidy
 from . import schemas
-from .common import Conn, project_or_404, row_or_404, sent
+from .common import Conn, authorize_project_id, project_or_404, row_or_404, sent
 
 router = APIRouter(prefix="/api")
 
@@ -71,7 +71,7 @@ def project_page(slug: str, conn=Conn):
 
 @router.patch("/projects/{slug}")
 def change_project(slug: str, body: schemas.ProjectPatch, conn=Conn):
-    project = project_or_404(conn, slug)
+    project = project_or_404(conn, slug, write=True)
     values = sent(body, nullable=("north_star_target", "launched_on"))
     profile.owner_changed(conn, slug, values)          # a detail edited here is no longer the agent's to overwrite
     return portfolio.project_with_hosts(conn, project_logic.change(conn, project, values))
@@ -87,13 +87,14 @@ def delete_project(slug: str, conn=Conn):
 
 @router.post("/projects/{slug}/hosts", status_code=201)
 def add_host(slug: str, body: schemas.HostCreate, conn=Conn):
-    project = project_or_404(conn, slug)
+    project = project_or_404(conn, slug, write=True)
     return project_logic.host_out(project_logic.add_host(conn, project["id"], body.host, body.is_primary, body.probe))
 
 
 @router.patch("/hosts/{host_id}")
 def change_host(host_id: int, body: schemas.HostPatch, conn=Conn):
     host = row_or_404(conn, "project_hosts", host_id, "host")
+    authorize_project_id(conn, host["project_id"])
     values = sent(body)
     if "probe" in values:
         conn.execute("UPDATE project_hosts SET probe = ? WHERE id = ?", (int(values["probe"]), host_id))
@@ -107,6 +108,7 @@ def change_host(host_id: int, body: schemas.HostPatch, conn=Conn):
 @router.delete("/hosts/{host_id}")
 def delete_host(host_id: int, conn=Conn):
     host = row_or_404(conn, "project_hosts", host_id, "host")
+    authorize_project_id(conn, host["project_id"])
     project_logic.remove_host(conn, host)
     return {"deleted": host["host"]}
 
@@ -122,7 +124,7 @@ def project_metrics(slug: str, days: int = Query(90, ge=1, le=730), conn=Conn):
 @router.post("/projects/{slug}/metrics", status_code=201)
 def add_metric_point(slug: str, body: schemas.MetricPoint, conn=Conn):
     """A hand-typed number for one day (source 'manual'). Posting the same metric and day again replaces it."""
-    project = project_or_404(conn, slug)
+    project = project_or_404(conn, slug, write=True)
     if body.metric in HOST_METRIC_NAMES:
         raise HTTPException(422, f"metric: '{body.metric}' is measured per host and cannot be typed in for a project")
     day = body.day or db.today()

@@ -28,7 +28,7 @@ OWNER_ROUTES = {
     ("POST", "/api/demand/opportunities/{opportunity_id}/test"),
     ("POST", "/api/demand/opportunities/{opportunity_id}/reopen"),
     ("POST", "/api/demand/tests/{test_id}/plan"),
-}
+} | {("DELETE", f"/api/{resource}/{{row_id}}") for resource in ("goals", "tasks", "notes", "experiments", "costs")}
 # These endpoints also accept ordinary agent work.
 OWNER_FIELDS = {
     ("PATCH", "/api/projects/{slug}"): {"agent_mode", "revenue_model", "status", "launched_on"},

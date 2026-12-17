@@ -51,7 +51,7 @@ def map_revenue(body: schemas.RevenueMap, conn=Conn):
     """Put a revenue label the pulse collector could not place on a project (`project: null` undoes it). It takes
     effect on the collector's next run, which re-reads every day file."""
     if body.project:
-        project_or_404(conn, body.project)
+        project_or_404(conn, body.project, write=True)
     return {"map": sources.map_revenue(conn, body.label, body.project)}
 
 

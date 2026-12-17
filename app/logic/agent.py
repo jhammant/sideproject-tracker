@@ -207,6 +207,15 @@ def check_scope(conn: sqlite3.Connection, project: dict | None, author: str) -> 
                            f"one-off or affiliate). {config.OWNER_REF} can widen the scope on the Agent page")
 
 
+def check_write(conn: sqlite3.Connection, project: dict | None, author: str) -> None:
+    """Apply the current project mode and scope to every ordinary agent write."""
+    if author != "agent" or project is None:
+        return
+    check_scope(conn, project, author)
+    if project["agent_mode"] == "off":
+        raise Refused(403, "the agent is switched off for this project (agent_mode is 'off')")
+
+
 class Refused(Exception):
     """A rule says no. `status` is the HTTP status to answer with (403 or 409)."""
 

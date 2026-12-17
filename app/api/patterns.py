@@ -36,7 +36,7 @@ def grid(conn=Conn):
 @router.patch("/projects/{slug}/patterns/{key}")
 def set_pattern(slug: str, key: str, body: schemas.PatternPatch, conn=Conn):
     """Set the owner's or the agent's state for one cell ('' hands it back to the audit), a note, or the evidence."""
-    project = project_or_404(conn, slug)
+    project = project_or_404(conn, slug, write=True)
     pattern = next((p for p in catalogue.load(conn)["patterns"] if p["key"] == key), None)
     if not pattern:
         raise HTTPException(404, f"no pattern with the key '{key}'")
