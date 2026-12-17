@@ -54,6 +54,14 @@ def test_the_app_asks_for_the_token_including_on_health(tmp_path, monkeypatch):
     assert allowed.status_code == 200
 
 
+def test_example_environment_documents_search_console_and_the_private_address_override():
+    example = (ROOT / ".env.example").read_text()
+
+    for name in ("GSC_SERVICE_ACCOUNT_JSON", "GSC_SERVICE_ACCOUNT_FILE", "SP_ALLOW_PRIVATE_HOSTS"):
+        assert f"# {name}=" in example
+    assert "base64" in example and "private/loopback" in example
+
+
 def test_the_example_catalogues_load_and_a_missing_one_is_empty(tmp_path):
     products, never = tills.read_catalogue(ROOT / "config" / "tills.example.json")
     topics = demand.read_topics(ROOT / "config" / "demand.example.json")

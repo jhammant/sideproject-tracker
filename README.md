@@ -226,6 +226,7 @@ private, loopback or link-local address. A missing source is "not connected", ne
 | `audit` | `SP_COLLECT=1` | The automatic columns of the patterns grid (sitemap, robots, analytics tag ...) |
 | `github` | `GITHUB_USER` (and optionally `GITHUB_TOKEN`) | Stars, forks, issues, last push; unfiled repos go to the inbox |
 | `posthog`, `funnel` | `POSTHOG_API_KEY`, `POSTHOG_PROJECT` | Daily views and visitors per host, top pages and referrers, sign-up and checkout counts |
+| `gsc` | `GSC_SERVICE_ACCOUNT_FILE` or `GSC_SERVICE_ACCOUNT_JSON` | Read-only Search Console daily figures, top queries and pages |
 | `pulse` | `SP_PULSE_DIR` | Visitors, stars and revenue (AdSense, Stripe) from daily stats files your own job writes (format in `docs/API.md`) |
 | `loom` | `SP_LOOM_REGISTRY` | Apps in a loom deploy registry that are not filed yet |
 | `till` | `config/tills.json` | Each payment path, walked daily without paying (`config/README.md`) |
