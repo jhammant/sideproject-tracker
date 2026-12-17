@@ -114,6 +114,11 @@ def flush(quiet: bool = True) -> int:
             left = lines[n:]
             break
         except Refused as e:
+            if 500 <= e.status <= 599:
+                left = lines[n:]
+                print(f"queued change temporarily failed and is still queued: {item['method']} {item['path']} -> {e}",
+                      file=sys.stderr)
+                break
             print(f"queued change refused and dropped: {item['method']} {item['path']} -> {e}", file=sys.stderr)
     if left:
         QUEUE.write_text("\n".join(left) + "\n")
@@ -334,8 +339,9 @@ def cmd_host(a) -> int:
     match = next((h for h in page["hosts"] if h["host"] == a.host.lower().removeprefix("www.")), None)
     if not match:
         sys.exit(f"{a.slug} has no host {a.host}")
-    write("DELETE", f"/api/hosts/{match['id']}", None, f"remove host {a.host} from {a.slug}")
-    print(f"{a.slug}: removed {a.host}")
+    done = write("DELETE", f"/api/hosts/{match['id']}", None, f"remove host {a.host} from {a.slug}")
+    if done is not None:
+        print(f"{a.slug}: removed {a.host}")
     return 0
 
 
