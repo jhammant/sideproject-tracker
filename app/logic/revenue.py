@@ -10,7 +10,7 @@ import sqlite3
 
 from .. import config, db
 from . import portfolio as portfolio_logic
-from .util import get_setting, set_setting, shift, span
+from .util import get_setting, set_setting, shift, span, sum_numbers, valid_number
 
 SERIES_DAYS = 90
 EARNING_MODELS = ("ads", "subscriptions", "one-off", "affiliate")
@@ -23,7 +23,7 @@ def target(conn: sqlite3.Connection) -> float | None:
     if not isinstance(saved, dict) or "monthly_gbp" not in saved:
         return config.TARGET_MONTHLY
     value = saved["monthly_gbp"]
-    return float(value) if isinstance(value, (int, float)) and value > 0 else None
+    return float(value) if valid_number(value) and value > 0 else None
 
 
 def set_target(conn: sqlite3.Connection, monthly_gbp: float | None) -> float | None:
@@ -42,10 +42,14 @@ def by_day(conn: sqlite3.Connection, start: str, end: str) -> dict:
     for r in db.rows(conn, """
             SELECT day, SUM(value) AS value FROM project_metrics
             WHERE metric = 'revenue_gbp' AND day BETWEEN ? AND ? GROUP BY day""", (start, end)):
-        out[r["day"]] = r["value"] or 0.0
+        total = sum_numbers([r["value"]])
+        if total is not None:
+            out[r["day"]] = total
     for day, entry in pulse_days(conn).items():
         if start <= day <= end and isinstance(entry, dict):
-            out[day] = out.get(day, 0.0) + (entry.get("unattributed_gbp") or 0.0)
+            total = sum_numbers([out.get(day, 0.0), entry.get("unattributed_gbp") or 0.0])
+            if total is not None and valid_number(entry.get("unattributed_gbp") or 0.0):
+                out[day] = total
     return out
 
 
@@ -54,7 +58,7 @@ def by_project(conn: sqlite3.Connection, start: str, end: str) -> dict:
 
 
 def window(days: dict, start: str, end: str) -> float:
-    return round(sum(v for d, v in days.items() if start <= d <= end), 2)
+    return round(sum_numbers(v for d, v in days.items() if start <= d <= end) or 0.0, 2)
 
 
 def by_source(conn: sqlite3.Connection, start: str, end: str) -> list[dict]:
@@ -64,10 +68,13 @@ def by_source(conn: sqlite3.Connection, start: str, end: str) -> list[dict]:
         if not (start <= day <= end) or not isinstance(entry, dict):
             continue
         for name, amount in (entry.get("sources") or {}).items():
-            found[name] = found.get(name, 0.0) + (amount or 0.0)
+            total = sum_numbers([found.get(name, 0.0), amount])
+            if total is not None:
+                found[name] = total
     manual = conn.execute("""
         SELECT SUM(value) AS value FROM project_metrics
         WHERE metric = 'revenue_gbp' AND source = 'manual' AND day BETWEEN ? AND ?""", (start, end)).fetchone()["value"]
+    manual = sum_numbers([manual])
     if manual:
         found["typed in by hand"] = manual
     return [{"source": name, "gbp": round(amount, 2)}
@@ -78,7 +85,7 @@ def recurring(conn: sqlite3.Connection) -> dict | None:
     """Monthly recurring revenue as Stripe reported it on the newest day that carried it; None before any did.
     When a Stripe account is split by product it also says which project and which product the money is for."""
     saved = get_setting(conn, "pulse_mrr", None)
-    if not isinstance(saved, dict) or not isinstance(saved.get("gbp"), (int, float)):
+    if not isinstance(saved, dict) or not valid_number(saved.get("gbp")):
         return None
     out = {"gbp": round(saved["gbp"], 2), "day": saved.get("day"), "subscriptions": saved.get("subscriptions"),
            "accounts": saved.get("accounts") or {}}
@@ -211,7 +218,8 @@ def summary(conn: sqlite3.Connection, today: str | None = None) -> dict:
             SELECT project_id, day, SUM(value) AS value FROM project_metrics
             WHERE metric = 'revenue_gbp' AND day BETWEEN ? AND ? GROUP BY project_id, day""",
                      (shift(today, -30), yesterday)):
-        per_day.setdefault(r["project_id"], {})[r["day"]] = r["value"]
+        if valid_number(r["value"]):
+            per_day.setdefault(r["project_id"], {})[r["day"]] = r["value"]
     ever = {r["project_id"] for r in conn.execute(
         "SELECT DISTINCT project_id FROM project_metrics WHERE metric = 'revenue_gbp'")}
 
@@ -255,9 +263,13 @@ def summary(conn: sqlite3.Connection, today: str | None = None) -> dict:
         if not (since <= day <= yesterday) or not isinstance(entry, dict):
             continue
         for label, amount in (entry.get("unattributed") or {}).items():
-            loose[label] = round(loose.get(label, 0.0) + (amount or 0), 2)
+            total = sum_numbers([loose.get(label, 0.0), amount])
+            if total is not None:
+                loose[label] = round(total, 2)
         for currency, amount in (entry.get("other_currencies") or {}).items():
-            other[currency] = round(other.get(currency, 0.0) + (amount or 0), 2)
+            total = sum_numbers([other.get(currency, 0.0), amount])
+            if total is not None:
+                other[currency] = round(total, 2)
 
     dates = span(yesterday, SERIES_DAYS)
     days = by_day(conn, dates[0], yesterday)

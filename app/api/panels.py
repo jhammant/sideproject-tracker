@@ -18,7 +18,7 @@ class Panel(schemas.Body):
     """The panel as agent/panel.py sends it. Unknown fields are ignored (and named in `ignored_fields`) rather than
     refused, so a richer panel from a newer runner is still stored; the views are checked field by field in
     logic/panels.py, which names every problem."""
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", allow_inf_nan=False)
 
     subject: str
     question: str = ""
@@ -26,7 +26,7 @@ class Panel(schemas.Body):
     views: list = Field(default_factory=list)
     skipped: list = Field(default_factory=list)
     data_pack: dict | list | str | None = None
-    cost_usd: float | None = None
+    cost_usd: schemas.Number | None = None
     run_id: int | None = None
     author: schemas.Author = "agent"
 

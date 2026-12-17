@@ -16,7 +16,7 @@ import sqlite3
 
 from .. import db
 from . import attention, catalogue, health
-from .util import days_between, get_setting, pct_change, repo_key, shift, span, tidy
+from .util import days_between, get_setting, pct_change, repo_key, shift, span, sum_numbers, tidy, valid_number
 
 HOST_SUMMED = ("visitors", "views", "errors", "callers", "calls")
 HOST_AVERAGED = ("uptime_pct", "response_ms")
@@ -113,7 +113,8 @@ def traffic_by_project(conn: sqlite3.Connection, start: str, end: str) -> dict:
         GROUP BY ph.project_id, hm.metric, hm.day""", {"start": start, "end": end, "recent": start})
     out: dict = {}
     for r in found:
-        out.setdefault(r["project_id"], {}).setdefault(r["metric"], {})[r["day"]] = r["value"]
+        if valid_number(r["value"]):
+            out.setdefault(r["project_id"], {}).setdefault(r["metric"], {})[r["day"]] = r["value"]
     return out
 
 
@@ -174,7 +175,7 @@ def project_metric_sums(conn: sqlite3.Connection, metric: str, start: str, end: 
     found = db.rows(conn, """
         SELECT project_id, SUM(value) AS value FROM project_metrics
         WHERE metric = ? AND day BETWEEN ? AND ? GROUP BY project_id""", (metric, start, end))
-    return {r["project_id"]: r["value"] for r in found}
+    return {r["project_id"]: r["value"] for r in found if valid_number(r["value"])}
 
 
 def latest_project_metrics(conn: sqlite3.Connection, on_or_before: str = "9999-12-31") -> dict:
@@ -188,7 +189,8 @@ def latest_project_metrics(conn: sqlite3.Connection, on_or_before: str = "9999-1
                     (on_or_before,))
     out: dict = {}
     for r in found:
-        out.setdefault(r["project_id"], {})[r["metric"]] = {"value": r["value"], "day": r["day"]}
+        if valid_number(r["value"]):
+            out.setdefault(r["project_id"], {})[r["metric"]] = {"value": r["value"], "day": r["day"]}
     return out
 
 
@@ -298,7 +300,8 @@ def push_lookup(conn: sqlite3.Connection, today: str):
 def window_sum(days_to_value: dict, days: list[str]) -> float | None:
     """The sum over the days that have a number; None when none of them has."""
     values = [days_to_value[d] for d in days if d in days_to_value]
-    return tidy(sum(values)) if values else None
+    total = sum_numbers(values)
+    return tidy(total) if total is not None else None
 
 
 def metric_key(name: str) -> str:
@@ -438,8 +441,8 @@ def attention_list(portfolio: dict) -> list[dict]:
 
 def sum_known(values) -> float | None:
     """The sum of the values that are known, to the penny; None when none of them is."""
-    known = [v for v in values if v is not None]
-    return round(sum(known), 2) if known else None
+    total = sum_numbers(v for v in values if v is not None)
+    return round(total, 2) if total is not None else None
 
 
 def compared(projects: list[dict]) -> dict:

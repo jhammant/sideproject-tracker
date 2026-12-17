@@ -40,12 +40,12 @@ class ExperimentStart(schemas.Body):
     min_count: Annotated[int, Field(ge=1, le=1_000_000_000)] | None = None
     read_on: schemas.Day | None = None
     pages: list[schemas.Line] | None = Field(default=None, max_length=200)
-    baseline: float | None = None
+    baseline: schemas.Number | None = None
 
 
 class ExperimentRead(schemas.Body):
     verdict: Literal["win", "loss", "inconclusive"]
-    result: float | None = None
+    result: schemas.Number | None = None
     learnings: schemas.Markdown = ""
     stopped_for_harm: bool = False
 

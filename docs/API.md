@@ -1124,7 +1124,7 @@ A hand-typed point (stored with source `manual`). Posting the same metric and da
 | Field | Type | Notes |
 |---|---|---|
 | `metric` | string | Required. Lowercase letters, digits, underscores (e.g. `subscribers`, `mrr_gbp`, `revenue_gbp`). The per-host names (`visitors`, `views`, `errors`, `callers`, `calls`, `uptime_pct`, `response_ms`) are refused. |
-| `value` | number | Required |
+| `value` | number | Required; finite, between -1,000,000,000,000 and 1,000,000,000,000 |
 | `day` | day | Default: today |
 
 ```text

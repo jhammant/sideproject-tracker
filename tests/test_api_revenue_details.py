@@ -23,6 +23,29 @@ def put_revenue(test_client, slug: str, per_day: dict, source: str = "pulse") ->
 
 # ---- revenue ----
 
+def test_non_finite_and_impractically_large_metrics_are_validation_errors(client):
+    for raw in ("1e999", "-1e999", "1e308", "1000000000001"):
+        response = client.post("/api/projects/pailpal/metrics", content=(
+            '{"metric":"revenue_gbp","value":' + raw + '}'), headers={"Content-Type": "application/json"})
+
+        assert response.status_code == 422, (raw, response.text)
+        assert "value" in response.json()["detail"]
+
+
+def test_extreme_legacy_measurements_cannot_break_overview_or_revenue(client):
+    # Arrange: old databases and collector writes predate the request bounds.
+    put_revenue(client, "pailpal", {1: 1e308})
+    put_revenue(client, "minigame", {1: 1e308})
+
+    # Act
+    overview = client.get("/api/overview")
+    revenue = client.get("/api/revenue")
+
+    # Assert
+    assert overview.status_code == 200, overview.text
+    assert revenue.status_code == 200, revenue.text
+
+
 def test_revenue_is_unknown_until_a_first_figure_arrives(client):
     # Act
     page = client.get("/api/revenue").json()
