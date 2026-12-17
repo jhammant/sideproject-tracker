@@ -276,3 +276,14 @@ def test_agent_project_writes_obey_earning_scope(tracker):
 
     assert (renamed.status_code, tasked.status_code) == (403, 403)
     assert tracker.get("/api/projects/minigame").json()["project"]["name"] == "Mini Game"
+
+
+@pytest.mark.parametrize("path,body", [
+    ("/api/chat", {"message": "Spend the provider budget"}),
+    ("/api/demand/refresh", None),
+])
+def test_paid_model_entry_points_require_the_operator(tracker, path, body):
+    response = tracker.post(path, json=body, headers=GAFFER)
+
+    assert response.status_code == 403
+    assert "operator credential" in response.json()["detail"]

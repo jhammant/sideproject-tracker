@@ -17,6 +17,7 @@ actor = ContextVar("credential_actor", default=None)
 # FastAPI's matched route template, never a test against the caller's raw URL.
 OWNER_ROUTES = {
     ("POST", "/api/agent/unpriced-engines"),
+    ("POST", "/api/chat"), ("POST", "/api/demand/refresh"),
     ("POST", "/api/agent/budget"), ("POST", "/api/agent/state"), ("POST", "/api/agent/scope"),
     ("PATCH", "/api/projects/{slug}/owner"), ("DELETE", "/api/projects/{slug}"),
     ("POST", "/api/actions/{action_id}/approve"), ("POST", "/api/actions/{action_id}/reject"),

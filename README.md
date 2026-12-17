@@ -17,7 +17,7 @@ until you enable scheduling with `SP_COLLECT=1`. Gaffer runs separately and uses
 The operator signs in with any browser username and the access token as the password, or uses it as a Bearer
 token. Every route, including `/health`, requires authentication when configured. Give Gaffer, the `sp` CLI
 and the Mac sync a distinct `SP_AGENT_TOKEN`. It can read, log work, submit proposals and update tasks.
-Use the operator console for settings, budgets, scope, stage changes and decisions on proposals. Keep both
+Use the operator console for paid chat, forced demand searches, settings, budgets, scope, stage changes and decisions on proposals. Keep both
 the operator token and the separate spending approval key out of the worker environment.
 
 ## Quickstart with the demo data
