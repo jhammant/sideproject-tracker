@@ -79,7 +79,7 @@ export async function render(ctx) {
     },
   });
   const revenue = rev && (loose.length || other.length || Object.keys(mapped).length) ? block('Revenue not on a project',
-    { note: `Last ${rev.days} days: ${money(rev.unattributed_gbp)} of ${money(rev.total_gbp)} could not be placed, so it is missing from every project's revenue and from the portfolio total.` },
+    { note: `Last ${rev.days} days: ${money(rev.unattributed_gbp)} of ${money(rev.total_gbp)} could not be placed, so it is included in the portfolio total but missing from every project's revenue.` },
     loose.length ? h('div', { class: 'scroll-x' }, h('table', { class: 'table table-stack' },
       h('thead', h('tr', h('th', { scope: 'col' }, 'Where it came from'), h('th', { class: 'num', scope: 'col' }, 'Amount'), h('th', { class: 'num', scope: 'col' }, 'Days'), h('th', { scope: 'col' }, 'Count it under'))),
       h('tbody', loose.map((u) => h('tr', null,

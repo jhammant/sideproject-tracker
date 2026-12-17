@@ -16,6 +16,13 @@ from app.api import sources as sources_api  # noqa: E402
 from app.logic.util import get_setting  # noqa: E402
 
 
+def test_unattributed_revenue_copy_matches_the_portfolio_total():
+    page = (config.ROOT / "static" / "js" / "pages" / "sources.js").read_text()
+
+    assert "included in the portfolio total but missing from every project's revenue" in page
+    assert "and from the portfolio total" not in page
+
+
 @pytest.fixture
 def fake_collectors(monkeypatch):
     """Stands in for app.collectors: two collectors that record their runs the way the real runner does."""
