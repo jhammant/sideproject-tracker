@@ -30,7 +30,7 @@ def decide(conn: sqlite3.Connection, action_id: int, decision: str, note: str = 
     update(conn, "actions", action_id, values)
     from . import radar_tests
     decided = agent.action(conn, action_id)
-    if decided["kind"] == radar_tests.REVIEW_KIND:
+    if decided["kind"] in radar_tests.APPROVAL_KINDS:
         radar_tests.after_decision(conn, decided)
     else:
         owner.after_decision(conn, decided)      # an owner request is carried out on approval

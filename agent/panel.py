@@ -719,6 +719,14 @@ def run_panel(subject: str, question: str, lines: dict, pack: dict, *, run_id: i
     pack, left_out = without_case(pack)
     pack, question = scrubbed(pack, secrets), run.redact(question, secrets)
     result = Result(subject, question, lines, left_out=left_out)
+    if subject.startswith("forecast:"):
+        slug = project_of(subject)
+        status, permission = run.call("GET", f"/api/panels/eligibility?project={slug}")
+        if status != 200 or not isinstance(permission, dict) or permission.get("allowed") is not True:
+            result.why_not_stored = f"no permission to forecast {slug}" if status == 200 else (
+                f"could not check forecast permission for {slug} (HTTP {status})")
+            result.exit_code = 3
+            return result
     if left_out:
         run.say(f"panel {subject}: took the business case out of the data pack ({', '.join(left_out)}): the models "
                 "answer from the facts, not from the proposer's figures")

@@ -1179,8 +1179,11 @@ def work_brief(b: dict) -> str:
     link = b.get("open_in_claude")
     live = b.get("live")
     page = f"{BASE}/#/p/{p['slug']}" if p else f"{BASE}/#/plan"
-    lines += ["", "## When you finish (always)", "", f"    sp work end {kind} {ref} --needed <{'|'.join(NEEDED)}> "
-              f"--outcome <{'|'.join(OUTCOMES)}> --note \"...\" [--fix \"...\"]",
+    log_command = (f"    sp work end {kind} {ref} --needed <{'|'.join(NEEDED)}> "
+                   f"--outcome <{'|'.join(OUTCOMES)}> --note \"...\" [--fix \"...\"]")
+    if b.get("can_log") is False:
+        log_command = "Read-only brief. The session was not logged. Only the operator can log work on this project."
+    lines += ["", "## When you finish (always)", "", log_command,
               f"    python3 {Path(__file__).resolve().with_name('item_open.py')} finish {kind} {ref}"
               "      # then: closes this session 20 s later", "",
               f"Tracker: {page}" + ("" if link else " (this item has no Open in Claude Code button now)")]
@@ -1205,10 +1208,11 @@ def work_start(kind: str, ref: int) -> int:
                 "the growth-agent build", "the Open in Claude Code build"))
             return 1
         raise
-    when = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
-    keep_start(f"{kind}:{ref}", when)
-    write("POST", "/api/sessions", {"event": "started", "kind": kind, "ref": ref, "where": "cli"},
-          f"session started on {kind} {ref}")
+    if b.get("can_log") is not False:
+        when = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
+        write("POST", "/api/sessions", {"event": "started", "kind": kind, "ref": ref, "where": "cli"},
+              f"session started on {kind} {ref}")
+        keep_start(f"{kind}:{ref}", when)
     print(work_brief(b))
     return 0
 

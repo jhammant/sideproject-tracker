@@ -142,10 +142,11 @@ The agent catalogue excludes operator tools and calling a hidden name directly r
 | POST | `/api/spend/{id}/review` | Close a trial that ran (on its last day, or once stopped): plan against actual on every line, kept on the item and as an experiment (channel `paid`), posted to Discord |
 | POST | `/api/panels` | Store a model panel (several engines' blind views on one forecast); the combined median, low, high, spread and "models disagree" per line are worked out here. See Model panel |
 | GET | `/api/panels` | Panels, newest first (`subject`, `project`, `limit`); `subject=spend:<id>` also finds the panel attached to that spend item |
+| GET | `/api/panels/eligibility?project={slug}` | Gaffer checks this before requesting a forecast. Only an in-scope project in `auto` mode returns `allowed: true`. An unknown project returns `404`. |
 | GET | `/api/panels/{id}` | One panel with its data pack |
 | POST | `/api/panels/{id}/score` | What happened per line (`{"actuals": {"visits": 140}}`): each view's error, the absolute log ratio |
 | GET | `/api/panels/track-record` | Per engine: mean error and count over every scored line |
-| GET | `/api/scorecard` | Is it working: eight weeks of revenue, agent cost, changes shipped, experiments read, and what is stuck waiting |
+| GET | `/api/scorecard` | Eight weeks of revenue, agent cost, changes shipped, experiments read and what is stuck waiting. If historical costs overflow, the affected weekly or overall cost is `null`. |
 | GET | `/api/rollouts` | Each shared pattern across every live project: who has it, who is missing it, who was never checked |
 | GET | `/api/agent/details` | Projects with empty details, most important first (`project`, `limit`) |
 | POST | `/api/agent/projects/{slug}/fill` | The agent fills in empty details (`{"fields": {...}, "evidence": "...", "run_id": 1}`); a detail the owner set is skipped |
@@ -199,7 +200,7 @@ The agent catalogue excludes operator tools and calling a hidden name directly r
 | POST | `/api/demand/opportunities/{id}/watch` | `{"watch": true|false}` |
 | POST | `/api/demand/opportunities/{id}/reopen` | operator only (`403` for Gaffer): a dismissed or killed opportunity back on the list |
 | GET | `/api/demand/tests` and `/api/demand/tests/{id}` | The validation tests, each with its bar, dates, task, £25 trial (through the spend path), reviews, and `measured`: what the tracker counted for the page over the test's days (`null` when a figure was not measured, never 0) |
-| PATCH | `/api/demand/tests/{id}` | `page_url` when the page is live (its host joins the idea project, so the collectors count it; `409` for another project's host) and `started_on` (today or later; only the operator backdates) starts the clock; `bar_signup_pct`, `bar_preorders`, `price_gbp` and `days` are operator-only (`403` otherwise) |
+| PATCH | `/api/demand/tests/{id}` | Send `page_url` and `started_on` together to start counting. Gaffer receives `202` pending approval in `propose` mode. Only the operator can backdate or change `bar_signup_pct`, `bar_preorders`, `price_gbp` or `days`. |
 | POST | `/api/demand/tests/{id}/plan` | Plan the build, operator only (`403` for Gaffer), once the test passed (`409` before, or when already planned, or with no brief MVP): one build task per MVP feature on the idea project, the owner's (the first in Now), and the idea project set to `building`. `201` with the test (`build_tasks`, `planned_at`) |
 | POST | `/api/demand/tests/{id}/review` | Day 7 review with `visits`, `signups`, `preorders` (measured when omitted), `cost_gbp`, `verdict` (`build`, `kill`, `extend`) and `why`. Returns `201` when filed or `202` pending operator approval. See the review rules below for `409` and `422` responses. |
 | POST | `/api/demand/import` | A Keyword Planner export as JSON `{"csv": "<the file's text>", "filename"}`. `201` with what it matched |
@@ -3578,6 +3579,8 @@ account can sell for several projects; the daily stats files split such an accou
 - `projects[].last_30d` (and `previous_30d`, `month_to_date`): a project's row includes the Stripe payments for
   its own products. A refund comes off the day it was made, so a row can be negative.
 - `sources`: pounds per feed over the last 30 days. A Stripe account is one source, split or not.
+- `unattributed_gbp` gives the 30-day total on no project. Pulse keeps fractional pennies through aggregation.
+  Use this total for display because older snapshots may have rounded each label separately.
 - `unattributed`: money that is on no project. From a split account that is `stripe:<ACCOUNT>:unattributed`
   (payments Stripe has no product for), and `stripe:<ACCOUNT>:<slug>` when the daily stats files name a project
   this app does not have. Either can be put on a project with `POST /api/sources/revenue-map`.
@@ -4141,9 +4144,10 @@ it, and the project's owner brief lists it under `session_learnings`. `needed`, 
 
 The Mac's whole list of running item sessions (`item_open.py`: after it opens or finishes one, and every 5 minutes
 from a scheduled `item_open.py status`). It replaces the previous list for projects the caller can update.
-Protected rows keep their original timestamps and disappear from view after 24 hours. A mixed report lists
-protected items in `dropped`. A report that explicitly targets protected items alone returns `403`.
-An empty list clears only writable sessions.
+Protected rows keep their original timestamps and disappear from view after 24 hours. A transferred item can
+replace an expired row when its current project is writable. The tracker lists protected items in `dropped`
+and clears omitted writable sessions even if every reported item is protected. A protected-only report
+returns `403` when there is no writable session to clear. An empty list clears only writable sessions.
 
 ```json
 {"sessions": [{"kind": "task", "ref": 313, "status": "idle", "remote_url": "https://claude.ai/code/session_01AbCd",
@@ -4196,6 +4200,9 @@ task, newest first.
 `unrecorded`: this week's sessions with no ending after 12 hours (a session nobody recorded cannot teach anything).
 
 ### `GET /api/sessions/brief?kind=task&ref=313`
+
+`can_log` says whether the current credential may record session events. When false, `sp work start` prints
+a read-only brief and skips logging. Only the operator can log work on that protected project.
 
 What `sp work start` prints: `item` (the task or action as stored, with its effective `risk`), `project` (slug, name,
 url, repo, local_path, agent_mode, status; `null` for a portfolio-wide item), `folder`, `open_in_claude`, `charter`
@@ -4323,6 +4330,13 @@ is live, `PATCH /api/demand/tests/{id}` with `page_url` and `started_on`:
   ahead; only the operator sets an earlier day (`422` otherwise), so a test is never backdated to be
   reviewed at once.
 
+On a `propose` project Gaffer submits exactly those two fields together. The response is `202` with an
+`action_id`. The operator approves or rejects the immutable `demand_start` action on the Gaffer page.
+Until approval, the host stays unattached and the test stays `building`. Approval checks the host, date and
+project permissions again. If the date has passed, reject the proposal and submit a fresh one or set the
+date directly as operator. Identical retries return the same ID. A different pending start returns `409`.
+Changes to the test supersede a pending start.
+
 Each test carries `measured`, what the tracker counted for the page from `started_on` to the day before `ends_on`, cut
 at the last complete day of traffic (`null` before the page is live or before its first day is complete):
 
@@ -4363,6 +4377,10 @@ the review and completes the action in the same transaction. Rejection leaves th
 same proposal returns its action ID. A different proposal while one is pending returns `409`. Changing the
 test or filing a direct review supersedes the pending action. A switched-off project blocks both submission by
 Gaffer and approval of an outstanding proposal.
+
+`review_request` gives the action ID (`action_id`) and status (`proposed` or `rejected`) for the current
+terms, or `null`. The runner skips pending and rejected requests. A change to the test clears that reference,
+so the next pass can propose a fresh verdict even if `ends_on` stayed the same.
 
 ### `POST /api/demand/import`
 

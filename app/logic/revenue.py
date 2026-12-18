@@ -45,15 +45,20 @@ def pulse_day(entry: dict) -> dict:
 
     labels, sources = amounts("unattributed"), amounts("sources")
     loose = sum_numbers(labels.values()) or 0.0
-    if "unattributed" not in entry and valid_number(entry.get("unattributed_gbp")):
-        loose = entry["unattributed_gbp"]
+    saved = entry.get("unattributed_gbp")
+    # Older collectors rounded every label to pennies but summed the original amounts.
+    # Only recover that subtotal when no label was discarded and rounding explains the difference.
+    if valid_number(saved) and ("unattributed" not in entry or (
+            labels and len(labels) == len(entry["unattributed"]) and abs(saved - loose) <= 0.005 * len(labels)
+            and all(v == round(v, 2) for v in labels.values()))):
+        loose = saved
     attributed = entry.get("attributed_gbp")
     if type(attributed) not in (int, float) or not -limit <= attributed <= limit:
         # Old days can have a poisoned subtotal even though individual accounts are still recoverable.
         total = sum_numbers(sources.values())
         attributed = total - loose if total is not None else 0.0
     return {"unattributed": labels, "sources": sources, "other_currencies": amounts("other_currencies"),
-            "unattributed_gbp": round(loose, 2), "attributed_gbp": attributed, "total_gbp": attributed + loose}
+            "unattributed_gbp": loose, "attributed_gbp": attributed, "total_gbp": attributed + loose}
 
 
 def pulse_days(conn: sqlite3.Connection) -> dict:
@@ -183,19 +188,16 @@ def paid_funnel(portfolio: dict, per_project_30d: dict, ever: set) -> list[dict]
 
 
 def paid_totals(conn: sqlite3.Connection, rows: list[dict], start: str, end: str, funnel: list[dict],
-                off_project: float = 0.0) -> dict:
+                total: float | None) -> dict:
     """Money from paying customers against money from ads. Until a payments feed is connected the first is not
-    known, and it is never shown as zero pounds. `off_project` is payment money that is on no project (a
-    Stripe payment with no product): it is in the feed's total and in no row, so it is added back before the
-    payments are taken off to leave the ads."""
+    known, and it is never shown as zero pounds. The portfolio total includes unassigned ads and payments."""
     feeds = by_source(conn, start, end)
     from_payments = round(sum(f["gbp"] for f in feeds if f["source"].startswith("stripe")), 2)
     connected = "Stripe" not in portfolio_logic.revenue_not_connected(conn)
     paid_models = round(sum(r["last_30d"] or 0 for r in rows if r["revenue_model"] in PAID_MODELS), 2)
-    total = round(sum(r["last_30d"] or 0 for r in rows) + off_project, 2)
     paid = max(from_payments, paid_models)
     return {"connected": connected, "last_30d": paid if (connected or paid) else None,
-            "ads_last_30d": round(total - paid, 2) if rows else None, "funnel": funnel}
+            "ads_last_30d": round(total - paid, 2) if total is not None else None, "funnel": funnel}
 
 
 def headline(conn: sqlite3.Connection, today: str | None = None) -> dict:
@@ -286,12 +288,14 @@ def summary(conn: sqlite3.Connection, today: str | None = None) -> dict:
 
     loose: dict = {}
     other: dict = {}
+    unattributed = 0.0
     since = shift(today, -30)
     for day, entry in pulse_days(conn).items():
         if not since <= day <= yesterday:
             continue
+        unattributed += entry["unattributed_gbp"]
         for label, amount in entry["unattributed"].items():
-            loose[label] = round(loose.get(label, 0.0) + amount, 2)
+            loose[label] = loose.get(label, 0.0) + amount
         for currency, amount in entry["other_currencies"].items():
             other[currency] = round(other.get(currency, 0.0) + amount, 2)
 
@@ -304,9 +308,10 @@ def summary(conn: sqlite3.Connection, today: str | None = None) -> dict:
         "after_costs_30d": round(head["last_30d"] - costs, 2) if head["last_30d"] is not None and costs is not None else None,
         "projects": rows,
         "paid": paid_totals(conn, rows, shift(today, -30), yesterday, paid_funnel(portfolio, last, ever),
-                            off_project=sum(amount for label, amount in loose.items() if label.startswith("stripe"))),
+                            total=head["last_30d"]),
         "categories": sorted(families.values(), key=lambda f: (-f["last_30d"], f["category"].lower())),
         "sources": by_source(conn, since, yesterday),
+        "unattributed_gbp": round(unattributed, 2),
         "unattributed": [{"label": label, "gbp": amount} for label, amount in sorted(loose.items(), key=lambda i: -i[1])],
         "other_currencies": other,
         "series": {"dates": dates, "gbp": [round(days[d], 2) if d in days else None for d in dates]},

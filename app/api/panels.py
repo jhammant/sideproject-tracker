@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import ConfigDict, Field, StringConstraints
 
 from .. import db
-from ..logic import panels
+from ..logic import agent, panels
 from . import schemas
 from .common import Conn, project_or_404
 
@@ -73,6 +73,13 @@ def listed(subject: str | None = None, project: str | None = None, limit: int = 
 def track_record(conn=Conn):
     """Per engine: the mean error (absolute log ratio) over every scored line, and how many lines that is."""
     return panels.track_record(conn)
+
+
+@router.get("/panels/eligibility")
+def eligibility(project: schemas.Slug, conn=Conn):
+    """Check Gaffer's forecast permissions before paying for a panel, including on tokenless installs."""
+    found = project_or_404(conn, project)
+    return {"allowed": found["agent_mode"] == "auto" and agent.in_scope(conn, found)}
 
 
 @router.get("/panels/{panel_id}")

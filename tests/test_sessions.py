@@ -984,6 +984,26 @@ def test_cli_start_prints_the_brief_and_logs_started(client, sp, capsys):
     assert f"task:{task['id']}" in sp.started_at()
 
 
+def test_cli_start_prints_the_validation_brief_without_writing_on_a_propose_project(
+        client, sp, capsys, monkeypatch):  # noqa: F811 (pytest fixture)
+    import test_api_radar as radar
+    [idea] = radar.put(client, radar.garden()).json()["ids"]
+    trial = client.post(f"/api/demand/opportunities/{idea}/test", json={}, headers=OWNER).json()
+    task = trial["task"]["id"]
+    monkeypatch.setattr(config, "ACCESS_TOKEN", "example-operator")
+    monkeypatch.setattr(config, "AGENT_TOKEN", "example-worker")
+    client.headers["Authorization"] = "Bearer example-worker"
+
+    code = sp.main(["work", "start", "task", str(task)])
+
+    out = capsys.readouterr().out
+    assert code == 0 and "validation page" in out and "Read-only brief" in out
+    assert f"PATCH /api/demand/tests/{trial['id']}" in out
+    assert not sp.started_at() and not sp.QUEUE.exists()
+    assert client.get("/api/sessions").json()["sessions"] == []
+    assert post_event(client, kind="task", ref=task, event="started").status_code == 403
+
+
 def test_cli_start_says_where_the_running_session_is(client, sp, capsys):
     # Arrange
     task = make_task(client)

@@ -105,6 +105,7 @@ class PanelRoutes:
         self.unknown: set[str] = set()            # top-level fields POST /api/panels refuses (422, extra)
         self.refuse: set[str] = set()             # subjects POST /api/panels answers 503 for
         self.refuse_score: set[int] = set()       # panel ids POST /api/panels/{id}/score answers 503 for
+        self.permissions = {}
         self.missing = False                      # an older tracker: 404 on /api/panels
         original = site.answer
         site.answer = lambda method, path, body: self.answer(method, path, body, original)
@@ -121,6 +122,9 @@ class PanelRoutes:
         self.site.requests.append((method, path, body))
         if self.missing:
             return 404, {"detail": "Not Found"}
+        if route == "/api/panels/eligibility" and method == "GET":
+            slug = urllib.parse.parse_qs(query)["project"][0]
+            return self.permissions.get(slug, (200, {"allowed": True}))
         if route == "/api/panels" and method == "POST":
             extra = sorted(self.unknown & set(body))
             if extra:
@@ -978,6 +982,16 @@ class MonthlyForecasts(PanelCase):
 
     def subjects(self) -> list[str]:
         return [body["subject"] for body in self.routes.posted()]
+
+    def test_explicit_sites_need_confirmed_permission_before_asking_any_engine(self):
+        self.routes.permissions = {"alpha": (200, {"allowed": False}), "beta": (503, {}), "gamma": (200, {})}
+        ledger = run.Ledger(self.state / "schedule.json")
+
+        with mock.patch.object(panel, "SITES", "alpha,beta,gamma"):
+            report = panel.monthly(datetime(2026, 12, 1, tzinfo=timezone.utc), ledger, 101)
+
+        self.assertEqual(len(report["failed"]), 3)
+        self.assertEqual((self.asker.calls, self.subjects(), ledger.forecasts), ([], [], {}))
 
     def test_the_day_1_pass_forecasts_each_focus_site_and_adds_them_to_the_run(self):
         # Act

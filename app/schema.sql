@@ -501,7 +501,15 @@ CREATE TABLE IF NOT EXISTS demand_tests (
   planned_at TEXT                               -- Plan the build: when the build tasks were made from the brief
 );
 
--- One outstanding verdict per test. Only an operator decision can apply the proposed figures.
+-- Keep the exact page and date separate from the approval text until the operator decides.
+CREATE TABLE IF NOT EXISTS demand_start_requests (
+  test_id INTEGER PRIMARY KEY REFERENCES demand_tests(id) ON DELETE CASCADE,
+  action_id INTEGER NOT NULL UNIQUE REFERENCES actions(id) ON DELETE CASCADE,
+  page_url TEXT NOT NULL,
+  started_on TEXT NOT NULL
+);
+
+-- One current verdict per test. Remember rejection until the test changes or a new review is submitted.
 CREATE TABLE IF NOT EXISTS demand_review_requests (
   test_id INTEGER PRIMARY KEY REFERENCES demand_tests(id) ON DELETE CASCADE,
   action_id INTEGER NOT NULL UNIQUE REFERENCES actions(id) ON DELETE CASCADE,

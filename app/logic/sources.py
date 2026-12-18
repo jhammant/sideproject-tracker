@@ -165,7 +165,7 @@ def revenue(conn: sqlite3.Connection, today: str | None = None) -> dict:
         unattributed += entry["unattributed_gbp"]
         for label, amount in entry["unattributed"].items():
             found = loose.setdefault(label, {"label": label, "gbp": 0.0, "days": 0})
-            found["gbp"] = round(found["gbp"] + amount, 2)
+            found["gbp"] += amount
             found["days"] += 1
         for currency, amount in entry["other_currencies"].items():
             other[currency] = round(other.get(currency, 0.0) + amount, 2)

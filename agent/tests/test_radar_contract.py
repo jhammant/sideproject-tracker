@@ -269,6 +269,36 @@ class AgainstTheTrackersRoutes(TrackerCase):
             self.assertEqual(result["review"]["figures"], "measured")
             self.assertEqual(self.opportunities()["garden-waste-dates"]["state"], "passed")
 
+    def test_a_superseded_verdict_is_reconsidered_but_pending_and_rejected_ones_are_not_repeated(self):
+        owner = {"Authorization": "Bearer example-operator"}
+        with mock.patch.object(config, "ACCESS_TOKEN", "example-operator"), \
+                mock.patch.object(config, "AGENT_TOKEN", "example-worker"), mock.patch.dict(CONSOLE, owner):
+            self.client.headers["Authorization"] = "Bearer example-worker"
+            trial = self.measured_trial()
+            path = f"/api/demand/tests/{trial['id']}"
+            first = self.week()
+            pending = self.call("GET", path)[1]
+            ledger = run.Ledger(run.STATE / "schedule.json")
+            self.assertEqual(ledger.radar["reviewed"], [])
+            # Simulate an old runner which saved a pending proposal as complete.
+            ledger.record_review(f"{trial['id']}:{pending['ends_on']}")
+
+            unchanged = self.week()
+            self.assertEqual(self.as_owner("PATCH", path, {"bar_signup_pct": 6})[0], 200)
+            revised = self.week()
+            [action] = self.call("GET", "/api/actions?status=proposed")[1]["actions"]
+            self.assertEqual(self.as_owner("POST", f"/api/actions/{action['id']}/reject", {})[0], 200)
+            rejected = self.week()
+
+            self.assertIn("build awaits approval", first["reviews"][0])
+            self.assertEqual(pending["review_request"]["status"], "proposed")
+            self.assertEqual((unchanged["reviews"], rejected["reviews"]), ([], []))
+            self.assertIn("kill awaits approval", revised["reviews"][0])
+            self.assertIn("kill", action["title"])
+            self.assertNotEqual(pending["review_request"]["action_id"], action["id"])
+            self.assertEqual(self.call("GET", path)[1]["reviews"], [])
+            self.assertEqual(self.call("GET", "/api/actions?status=proposed")[1]["actions"], [])
+
 
 @unittest.skipIf(MISSING or MISSING_BRIEFS, "the tracker has no briefs in this tree "
                                             f"({MISSING or MISSING_BRIEFS})")

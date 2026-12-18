@@ -3,6 +3,7 @@ import base64
 import os
 import subprocess
 import sys
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,6 +15,7 @@ from test_api_support import make_app, sql
 from test_api_review_fixes import discovered
 from test_api_spend import AD, KEY, approved_item, spending_allowed
 from test_api_radar import started_test
+import test_api_radar as demand
 import test_api_radar_briefs as radar
 
 OWNER = {"Authorization": "Bearer example-operator"}
@@ -405,6 +407,39 @@ def test_worker_replaces_only_writable_sessions_even_after_expiry(tracker, expir
     assert sql(tracker, "SELECT * FROM live_sessions") == original
 
 
+@pytest.mark.parametrize("expired", [True, False])
+def test_a_transferred_task_can_replace_its_protected_session_only_after_expiry(tracker, expired):
+    task = tracker.get("/api/tasks?project=pailpal").json()["items"][0]["id"]
+    path = "/api/sessions/live"
+    body = {"sessions": [{"kind": "task", "ref": task}]}
+    tracker.put(path, headers=GAFFER, json=body).raise_for_status()
+    protect(tracker)
+    if expired:
+        sql(tracker, "UPDATE live_sessions SET seen_at='2020-01-01T00:00:00Z'")
+    tracker.patch(f"/api/tasks/{task}", json={"project": "minigame"}).raise_for_status()
+
+    response = tracker.put(path, headers=GAFFER, json=body)
+
+    assert response.status_code == (200 if expired else 403)
+    [live] = tracker.get(path).json()["live"]
+    assert live["project"] == ("minigame" if expired else "pailpal")
+
+
+def test_reporting_only_protected_sessions_clears_omitted_writable_sessions(tracker):
+    path = "/api/sessions/live"
+    old = tracker.get("/api/tasks?project=pailpal").json()["items"][0]["id"]
+    active = tracker.post("/api/tasks", json={"project": "minigame", "title": "Active"}).json()["id"]
+    before = {"kind": "task", "ref": old}
+    tracker.put(path, headers=GAFFER, json={"sessions": [before, {"kind": "task", "ref": active}]}).raise_for_status()
+    protect(tracker)
+    original = sql(tracker, "SELECT * FROM live_sessions WHERE ref=?", (old,))
+
+    response = tracker.put(path, headers=GAFFER, json={"sessions": [{**before, "status": "working"}]})
+
+    assert response.status_code == 200 and response.json()["dropped"] == [before]
+    assert sql(tracker, "SELECT * FROM live_sessions") == original
+
+
 @pytest.mark.parametrize("mode", ["off", "propose"])
 def test_mac_ingest_skips_protected_matches_without_losing_other_updates(tracker, mode):
     protect(tracker, mode)
@@ -477,6 +512,40 @@ def test_spend_actual_and_trial_changes_check_the_item_project(tracker):
     assert sql(tracker, "SELECT actual_gbp, state FROM spend_items") == before
 
 
+@pytest.mark.parametrize("mode", ["off", "propose", "outside_scope", "auto"])
+def test_monthly_forecasts_only_pay_for_writable_projects(tracker, mode, tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(config.ROOT / "agent" / "tests"))
+    from test_panel import FakeAsker, PanelChain, panel, run
+
+    def call(method, path, body=None):
+        response = tracker.request(method, path, headers=GAFFER, json=body)
+        return response.status_code, response.json()
+
+    monkeypatch.setattr(run, "call", call)
+    monkeypatch.setattr(run, "STATE", tmp_path)
+    monkeypatch.setattr(panel, "SITES", "")
+    tracker.post("/api/agent/budget", json={"weekly_usd": 100}).raise_for_status()
+    owner = tracker.patch("/api/projects/pailpal/owner", json={"owner_enabled": True}).json()
+    tracker.post(f"/api/actions/{owner['owner_enabled_request']['id']}/approve",
+                 headers={"X-Owner-Key": KEY}).raise_for_status()
+    if mode == "outside_scope":
+        tracker.patch("/api/projects/pailpal", json={"revenue_model": "none"}).raise_for_status()
+        tracker.post("/api/agent/scope", json={"focus": "earning"}).raise_for_status()
+    else:
+        tracker.patch("/api/projects/pailpal", json={"agent_mode": mode}).raise_for_status()
+    asker = FakeAsker(costs={"claude": 0.05})
+    chain = PanelChain({"claude": ("ready", "")})
+
+    for day in (1, 2, 3):
+        run_id = call("POST", "/api/agent/runs", {})[1]["id"]
+        panel.monthly(datetime(2026, 12, day, tzinfo=timezone.utc), run.Ledger(tmp_path / "schedule.json"),
+                      run_id, chain=chain, asker=asker)
+
+    panels = tracker.get("/api/panels").json()["panels"]
+    spent = tracker.get("/api/agent/budget").json()["spent_week_usd"]
+    assert (len(asker.calls), len(panels), spent) == ((3, 1, 0.15) if mode == "auto" else (0, 0, 0))
+
+
 def test_panel_subject_and_explicit_project_cannot_bypass_protection(tracker):
     panel = {"subject": "decision:pailpal",
              "views": [{"engine": "test", "lines": {"views": {"low": 1, "expected": 2, "high": 3}}}]}
@@ -507,6 +576,73 @@ def test_demand_test_cannot_attach_a_host_or_file_a_review_on_an_off_project(tra
 
     assert (changed.status_code, reviewed.status_code) == (403, 403)
     assert not sql(tracker, "SELECT id FROM project_hosts WHERE host='trial.example'")
+
+
+def validation_page(tracker):
+    [idea] = demand.put(tracker, demand.garden()).json()["ids"]
+    trial = tracker.post(f"/api/demand/opportunities/{idea}/test", json={}).json()
+    return trial, f"/api/demand/tests/{trial['id']}", {"page_url": "https://garden.example.com/", "started_on": db.today()}
+
+
+def test_worker_can_propose_a_validation_page_but_only_the_operator_can_start_it(tracker):
+    trial, path, page = validation_page(tracker)
+    tracker.post("/api/agent/scope", json={"focus": "earning"}).raise_for_status()
+
+    proposed = tracker.patch(path, headers=GAFFER, json=page)
+    retry = tracker.patch(path, headers=GAFFER, json=page)
+    different = tracker.patch(path, headers=GAFFER, json={**page, "started_on": shift(db.today(), 1)})
+    pending = tracker.get(path).json()
+    [action] = tracker.get("/api/actions?status=proposed").json()["actions"]
+    decision = f"/api/actions/{action['id']}"
+    edited = tracker.patch(decision, json={"detail": "Something else"})
+    assert not sql(tracker, "SELECT id FROM project_hosts WHERE host='garden.example.com'")
+    approved = operator_change(tracker, "POST", decision + "/approve")
+    live = tracker.get(path).json()
+
+    assert proposed.status_code == retry.status_code == 202
+    assert proposed.json() == retry.json() == {"action_id": action["id"]}
+    assert different.status_code == edited.status_code == 409
+    assert (action["kind"], action["risk"], action["actor"]) == ("demand_start", "approval", "gaffer")
+    assert page["page_url"] in action["detail"] and page["started_on"] in action["title"]
+    assert (pending["status"], pending["page_url"], pending["started_on"]) == ("building", "", None)
+    assert approved["status"] == "done" and approved["approver"] == "owner"
+    assert (live["status"], live["page_url"], live["ends_on"]) == ("running", page["page_url"], shift(db.today(), 7))
+    project = tracker.get(f"/api/projects/{trial['project']['slug']}").json()
+    assert project["project"]["agent_mode"] == "propose"
+    assert [h["host"] for h in project["hosts"]] == ["garden.example.com"]
+
+
+def test_start_proposals_cannot_bypass_validation_or_request_other_changes(tracker):
+    _, path, page = validation_page(tracker)
+    invalid = [({"hypothesis": "Changed"}, 403), ({"days": 3}, 403), ({"started_on": shift(db.today(), -1)}, 422),
+               ({"page_url": "https://pailpal.example/"}, 409), ({"page_url": "http://localhost/"}, 422),
+               ({"page_url": "https://garden.example.com/\nDifferent page"}, 422)]
+
+    replies = [tracker.patch(path, headers=GAFFER, json={**page, **change}) for change, _ in invalid]
+
+    assert [r.status_code for r in replies] == [code for _, code in invalid]
+    assert not sql(tracker, "SELECT id FROM actions WHERE kind='demand_start'")
+
+
+@pytest.mark.parametrize("change, expected", [("off", 403), ("terms", 409), ("taken", 409), ("late", 422), ("reject", 200)])
+def test_start_decision_checks_the_current_project_and_host(tracker, change, expected, monkeypatch):
+    trial, path, page = validation_page(tracker)
+    action = tracker.patch(path, headers=GAFFER, json=page).json()["action_id"]
+    if change == "off":
+        tracker.patch(f"/api/projects/{trial['project']['slug']}", json={"agent_mode": "off"}).raise_for_status()
+    elif change == "terms":
+        tracker.patch(path, json={"days": 8}).raise_for_status()
+    elif change == "taken":
+        tracker.post("/api/projects", json={"name": "Taken", "hosts": ["garden.example.com"]}).raise_for_status()
+    elif change == "late":
+        monkeypatch.setattr(db, "today", lambda: shift(page["started_on"], 1))
+
+    decision = "reject" if change == "reject" else "approve"
+    reply = tracker.post(f"/api/actions/{action}/{decision}")
+
+    assert reply.status_code == expected
+    assert tracker.get(path).json()["status"] == "building"
+    assert not tracker.get(f"/api/projects/{trial['project']['slug']}").json()["hosts"]
 
 
 def test_review_proposal_is_immutable_and_rejection_leaves_the_test_running(tracker):
@@ -606,6 +742,19 @@ def test_overflow_in_old_run_costs_blocks_new_spend_without_breaking_the_budget(
     assert start.status_code == 409
     assert budget == tracker.get("/api/agent/state").json()["budget"]
     assert not budget["allowed"] and budget["remaining_usd"] == 0 and "overflow" in budget["why"]
+
+
+@pytest.mark.parametrize("previous_week", [False, True])
+def test_scorecard_handles_legacy_cost_overflow_within_and_across_weeks(tracker, previous_week):
+    for day in (db.today(), shift(db.today(), -7) if previous_week else db.today()):
+        sql(tracker, "INSERT INTO agent_runs(started_at, engine, cost_usd) VALUES(?, 'old', 1e308)", (day,))
+
+    card = tracker.get("/api/scorecard").json()
+
+    assert card["agent"]["cost_usd"] is None
+    assert [w["agent_cost_usd"] for w in card["weeks"][:2]] == ([1e308, 1e308] if previous_week else [None, 0])
+    assert card["agent"]["budget"] == tracker.get("/api/agent/state").json()["budget"]
+    assert card["weeks"][0]["agent_runs"] == (1 if previous_week else 2)
 
 
 def test_new_projects_must_be_in_scope_whether_created_directly_or_from_the_inbox(tracker):

@@ -280,8 +280,8 @@ def create_action(body: schemas.ActionCreate, background: BackgroundTasks, conn=
 @router.patch("/actions/{action_id}")
 def change_action(action_id: int, body: schemas.ActionPatch, background: BackgroundTasks, conn=Conn):
     found = action_or_404(conn, action_id)
-    if found["kind"] == radar_tests.REVIEW_KIND:
-        raise HTTPException(409, "a demand review may only be approved or rejected as proposed")
+    if found["kind"] in radar_tests.APPROVAL_KINDS:
+        raise HTTPException(409, "a demand proposal may only be approved or rejected as proposed")
     values = sent(body, nullable=("run_id",))
     check_run(conn, values.get("run_id"))
     acting = found

@@ -114,8 +114,8 @@ a row with no harm) only creates an approval action: the owner approves it on th
 ## Work one item with the owner (`/sideproject work task|action <id>`)
 
 The owner opened this from the tracker's "Open in Claude Code" button, on a task of theirs in Now or Next or on something
-Gaffer is waiting for them to approve. Do everything you can yourself, ask them only for what only they can do, and **always record the session
-at the end** (step 4), so the reason can be fixed and the next one goes to Gaffer.
+Gaffer is waiting for them to approve. Do everything you can yourself, ask them only for what only they can do, and
+record the session at the end when permitted (step 4), so the reason can be fixed and the next one goes to Gaffer.
 
 The button gives each item one session of its own: it runs in herdr (the session "sideprojects") with Remote Control
 on, so the owner can leave it and come back from iTerm, claude.ai or the Claude app, and pressing the button again brings this
@@ -129,7 +129,10 @@ python3 $SP work start task <id>        # or: work start action <id>
 
 It prints the item, its project and folder, the charter's Buyer, Goal and Channel, Gaffer's latest run summary for
 that project, notes and actions that name the item, earlier sessions on it and what it waits on, and logs that the
-session started. If the tracker cannot be reached, say so and stop: there is nothing to work from.
+session started when permitted. If the brief says read-only, leave session logging to the operator and skip
+step 4. For a validation page on a `propose` project, submit `page_url` and `started_on` together as the task
+describes. A `202` means the operator must approve the start on the Gaffer page before the clock runs.
+If the tracker cannot be reached, say so and stop.
 
 ### 2. Tell the owner, in two or three lines, what you need from them
 
@@ -149,7 +152,7 @@ The usual rules hold:
 
 An ordinary interactive session. Keep it short, and finish the item here if you can.
 
-### 4. Record it before you stop (always)
+### 4. Record it before you stop when permitted
 
 ```bash
 python3 $SP work end task <id> --needed <hands|secret|judgement|access|agent> \

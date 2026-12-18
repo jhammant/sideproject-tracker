@@ -13,6 +13,7 @@ day re-read, the rows an earlier run wrote are removed first, so the history fol
 its new project instead of being counted twice.
 """
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -58,7 +59,7 @@ class Revenue:
 
     @property
     def total_gbp(self) -> float:
-        return round(sum(self.hosts.values()) + sum(self.labels.values()), 2)
+        return math.fsum((*self.hosts.values(), *self.labels.values()))
 
 
 def parse_revenue(revenue) -> Revenue:
@@ -79,8 +80,6 @@ def parse_revenue(revenue) -> Revenue:
             out.labels[str(name)] = out.labels.get(str(name), 0.0) + n
         else:
             _block(str(name), node, out, depth=0)
-    out.hosts = {h: round(v, 4) for h, v in out.hosts.items()}
-    out.labels = {k: round(v, 4) for k, v in out.labels.items()}
     return out
 
 
@@ -147,7 +146,8 @@ def _split(out: Revenue, name: str, projects: dict, pounds: float | None) -> Non
         if amount:
             parts[str(slug)] = amount
     out.inputs += len(parts)
-    rest = pounds - sum(parts.values()) if pounds is not None else 0
+    # Stripe's product split is in whole pence. Remove subtraction noise here, before mixing in ad earnings.
+    rest = round(pounds - math.fsum(parts.values()), 2) if pounds is not None else 0
     if abs(rest) >= 0.005:
         parts[None] = rest
     for slug, amount in parts.items():
@@ -163,12 +163,15 @@ def source_totals(revenue) -> dict:
     for name, node in revenue.items() if isinstance(revenue, dict) else []:
         one = parse_revenue({name: node})
         if one.hosts:
-            out[str(name)] = round(one.total_gbp, 2)
+            out[str(name)] = one.total_gbp
             continue
         for label, amount in one.labels.items():
-            label = one.split[label][0] if label in one.split else label
-            out[label] = round(out.get(label, 0.0) + amount, 2)
-    return {name: amount for name, amount in out.items() if abs(amount) >= 0.005}
+            if label in one.split:
+                account = one.split[label][0]
+                out[account] = round(out.get(account, 0.0) + amount, 2)
+            else:
+                out[label] = out.get(label, 0.0) + amount
+    return {name: amount for name, amount in out.items() if amount}
 
 
 def _mrr_gbp(node) -> float:
@@ -355,14 +358,14 @@ def collect(conn) -> str:
                     per_project[pid] = per_project.get(pid, 0.0) + amount
             for pid, amount in per_project.items():
                 if (pid, day, "revenue_gbp") not in kept:
-                    db.put_project_metric(conn, pid, day, "revenue_gbp", round(amount, 2), "pulse",
+                    db.put_project_metric(conn, pid, day, "revenue_gbp", amount, "pulse",
                                           input_count=rev.inputs)
             revenue_days[day] = {
                 "input_count": rev.inputs,
                 "total_gbp": rev.total_gbp,
-                "attributed_gbp": round(sum(per_project.values()), 2),
-                "unattributed_gbp": round(sum(loose.values()), 2),
-                "unattributed": {k: round(v, 2) for k, v in sorted(loose.items())},
+                "attributed_gbp": math.fsum(per_project.values()),
+                "unattributed_gbp": math.fsum(loose.values()),
+                "unattributed": dict(sorted(loose.items())),
                 "other_currencies": rev.other,
                 "sources": source_totals(data.get("revenue")),
             }

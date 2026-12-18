@@ -201,9 +201,12 @@ def report_live(conn: sqlite3.Connection, reported: list[dict], at: datetime | N
     from .agent import Refused, can_write_id
 
     protected, replaceable = set(), set()
-    for row in conn.execute("SELECT kind, ref, project_id FROM live_sessions"):
-        keys = replaceable if can_write_id(conn, row["project_id"]) else protected
-        keys.add((row["kind"], row["ref"]))
+    for row in conn.execute("SELECT kind, ref, project_id, seen_at FROM live_sessions"):
+        key = row["kind"], row["ref"]
+        if can_write_id(conn, row["project_id"]):
+            replaceable.add(key)
+        elif live_out(None, None, None, row["seen_at"], at):
+            protected.add(key)
     keep, dropped = {}, []
     refused = False
     for s in reported:
@@ -217,8 +220,10 @@ def report_live(conn: sqlite3.Connection, reported: list[dict], at: datetime | N
             replaceable.discard(key)
             dropped.append({"kind": key[0], "ref": key[1]})
             continue
+        # An expired row can belong to the previous project after a task transfer.
+        replaceable.add(key)
         keep[key] = (found["project_id"], s)
-    if refused and not keep:
+    if refused and not replaceable:
         raise Refused(403, "no reported session is on a writable project")
     conn.executemany("DELETE FROM live_sessions WHERE kind = ? AND ref = ?", replaceable)
     for (kind, ref), (project_id, s) in keep.items():
@@ -582,6 +587,7 @@ def brief(conn: sqlite3.Connection, kind: str, ref: int) -> dict:
     found = item(conn, kind, ref)
     if not found:
         raise Invalid(f"ref: no {kind} with the id {ref}")
+    from .agent import can_write_id
     pid = found["project_id"]
     project = db.row(conn, "SELECT id, slug, name, url, repo, local_path, agent_mode, status FROM projects WHERE id = ?",
                      (pid,)) if pid else None
@@ -609,7 +615,7 @@ def brief(conn: sqlite3.Connection, kind: str, ref: int) -> dict:
     run = latest_run(conn, pid)
     earlier = [e for e in rows(conn, kind=kind, ref=ref) if e["event"] == "ended"][:5]
     return {
-        "kind": kind, "ref": ref, "item": shown_item,
+        "kind": kind, "ref": ref, "item": shown_item, "can_log": can_write_id(conn, pid),
         "project": project and {k: project[k] for k in ("slug", "name", "url", "repo", "local_path", "agent_mode",
                                                          "status")},
         "folder": folder(found.get("project_local_path")),

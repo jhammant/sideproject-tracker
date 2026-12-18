@@ -347,6 +347,52 @@ def test_unattributed_pulse_figures_use_the_same_completed_days_as_revenue(clien
     assert loose["unattributed"][0]["days"] == 2
 
 
+@pytest.mark.parametrize("rate, sites, days, expected", [
+    (0.004, 100, 1, 0.40), (0.006, 100, 1, 0.60), (0.004, 1, 10, 0.04), (0.000049, 200, 1, 0.01),
+])
+def test_pulse_keeps_fractional_ad_earnings_until_the_reporting_total(
+        client, tmp_path, monkeypatch, rate, sites, days, expected):  # noqa: F811 (pytest fixture)
+    folder = tmp_path / "pulse"
+    (folder / "days").mkdir(parents=True)
+    monkeypatch.setattr(config, "PULSE_DIR", folder)
+    labels = {f"news{i}.example": rate for i in range(sites)}
+    for offset in range(1, days + 1):
+        day = shift(db.today(), -offset)
+        data = {"day": day, "revenue": {"adsense": {"gbp": rate * sites, "by_site": labels}}}
+        (folder / "days" / f"{day}.json").write_text(json.dumps(data))
+
+    collected = client.post("/api/collect/pulse")
+    sources = client.get("/api/sources").json()["revenue"]
+    page = client.get("/api/revenue").json()
+    overview = client.get("/api/overview").json()["revenue"]
+
+    assert collected.json()["ok"]
+    assert page["sources"] == [{"source": "adsense", "gbp": expected}]
+    assert sources["unattributed_gbp"] == sources["total_gbp"] == page["unattributed_gbp"] == expected
+    assert page["last_30d"] == page["paid"]["ads_last_30d"] == overview["last_30d"] == expected
+    for report in (page, sources):
+        assert sum(row["gbp"] for row in report["unattributed"]) == pytest.approx(rate * sites * days)
+    weeks = client.get("/api/scorecard").json()["weeks"]
+    for week in weeks:
+        if week["days_counted"]:
+            assert week["revenue_gbp"] == round(rate * sites * week["days_counted"], 2)
+
+
+@pytest.mark.parametrize("rounded, expected", [(0, 0.40), (0.01, 0.60)])
+def test_old_pulse_days_keep_the_unrounded_sum_when_only_the_labels_lost_precision(
+        client, rounded, expected):  # noqa: F811 (pytest fixture)
+    day = shift(db.today(), -1)
+    labels = {f"news{i}.example": rounded for i in range(100)}
+    entry = {"total_gbp": expected, "attributed_gbp": 0, "unattributed_gbp": expected,
+             "unattributed": labels, "sources": {"adsense": expected}}
+    sql(client, "INSERT INTO settings(key, value) VALUES('pulse_revenue', ?)", (json.dumps({day: entry}),))
+
+    page = client.get("/api/revenue").json()
+    sources = client.get("/api/sources").json()["revenue"]
+
+    assert page["last_30d"] == page["unattributed_gbp"] == sources["total_gbp"] == expected
+
+
 @pytest.mark.parametrize("mapped", [False, True])
 @pytest.mark.parametrize("first, second, expected", [
     (600_000_000_000, 600_000_000_000, 1_200_000_000_000),

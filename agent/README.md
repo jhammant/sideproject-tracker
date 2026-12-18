@@ -221,7 +221,10 @@ After the portfolio pass on days 1 to `AGENT_FORECAST_DAYS` (3) of a month (UTC)
 2. **One forecast panel per focus site**: `forecast:<slug>:<YYYY-MM>` with the lines `revenue_next_month_gbp` (the
    month that starts) and `revenue_in_6_months_gbp`, and a data pack of the owner brief's essentials and six finished
    months of revenue and visitors. Focus sites: `AGENT_PANEL_SITES` when set, otherwise the first
-   `AGENT_PANEL_MAX_SITES` (5) owners the site lists. A site whose panel was not stored is tried again at the next
+   `AGENT_PANEL_MAX_SITES` (5) owners the site lists. Before asking a model, the runner checks
+   `GET /api/panels/eligibility?project={slug}` for each forecast, including explicitly configured sites.
+   It skips the forecast unless the tracker confirms the site is in scope and in `auto` mode.
+   A site whose panel was not stored is tried again at the next
    pass, until day 3; none is asked twice in a month. Nothing is asked while the weekly budget is spent, and the
    panels share what is left of it (see "Budget" above).
 3. The pass's run gets one more line in its summary and the tracker records each view's cost as it finishes.
@@ -237,7 +240,7 @@ opportunity with fit 0 is kept like any other, and the runner's own ranking give
 part (it can break a tie, never outweigh a whole point of anything else).
 
 1. **Demand test reviews, at every pass.** `GET /api/demand/tests`; each test whose status is `running` and whose
-   last day (`ends_on`) has come gets `POST /api/demand/tests/{id}/review` once per last day. No model, and no figure
+   last day (`ends_on`) has come gets `POST /api/demand/tests/{id}/review` once per set of test terms. No model, and no figure
    is made up: the visits and sign-ups (and pre-orders and what was spent, when given) are the tracker's, under the
    test's `measured` (or `results`, or on the test itself). The tracker measures them from the page's host (its
    visitors, and the `signup` and `paid` events the page sends); a figure it could not measure is `null`, and then no
@@ -252,7 +255,9 @@ part (it can break a tie, never outweigh a whole point of anything else).
    (null without a price), `cost_gbp` (null: the tracker takes the trial's actual), `verdict`, `why`, `run_id`,
    `author: "agent"`. On the default `propose` project, the runner records a `202` response as awaiting
    approval and includes the action ID in its report. The test stays open until the operator approves the
-   verdict on the Gaffer page or files a review directly.
+   verdict on the Gaffer page or files a review directly. The runner checks `review_request` on each pass.
+   It skips pending and rejected proposals. When the operator changes the test, the runner can reconsider
+   it on the next pass even if the end date did not change.
 2. **Panels paid for earlier, at every pass.** A panel that was paid for but not stored on the tracker, or stored but
    not attached, is in `state/schedule.json` (`radar.pending`): its kept copy (`state/panels/`) is stored with
    `POST /api/panels` and attached, and no model is asked again. One that cannot be finished in 28 days is let go.

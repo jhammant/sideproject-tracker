@@ -1061,7 +1061,8 @@ def review_tests(ledger, today: date, run_id: int | None, report: dict) -> None:
         if tid is None or ends is None or ends > today or status_now not in ACTIVE_TESTS:
             continue
         key = f"{tid}:{ends.isoformat()}"
-        if key in ledger.radar["reviewed"]:
+        # The tracker knows when a proposal was superseded. Old ledgers also marked 202s completed.
+        if test.get("review_request") or ("review_request" not in test and key in ledger.radar["reviewed"]):
             continue
         about = test.get("opportunity") if isinstance(test.get("opportunity"), dict) else {}
         name = words(run.pick(about, "name") or run.pick(test, "name", "title", "opportunity_name"), 60) \
@@ -1076,7 +1077,6 @@ def review_tests(ledger, today: date, run_id: int | None, report: dict) -> None:
         status, answer = run.call("POST", f"/api/demand/tests/{tid}/review",
                                   {**review, "run_id": run_id, "author": "agent"})
         if status == 202:
-            ledger.record_review(key)
             pending = f"{name}: {review['verdict']} awaits approval (action #{answer['action_id']})"
             report["log"].append(pending)
             report["reviews"].append(pending)

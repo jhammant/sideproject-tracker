@@ -377,17 +377,29 @@ def test_one(test_id: int, conn=Conn):
     return radar_tests.test_out(conn, test_or_404(conn, test_id))
 
 
+def proposal_project(conn, test: dict) -> dict | None:
+    if access.actor.get() != "gaffer":
+        return None
+    project = db.row(conn, "SELECT * FROM projects WHERE id=?", (test["project_id"],))
+    if not project:
+        raise HTTPException(403, "this test has no project for the agent to work on")
+    return project if project["agent_mode"] == "propose" else None
+
+
 @router.patch("/tests/{test_id}")
-def test_change(test_id: int, body: TestChange, request: Request, conn=Conn):
+def test_change(test_id: int, body: TestChange, request: Request, response: Response, conn=Conn):
     """`page_url` and `started_on` when the page is live (starts the clock). The bar, the price and the length are
     the owner's: 403 unless they come from the console's own page."""
     conn.execute("BEGIN IMMEDIATE")
     found = test_or_404(conn, test_id)
-    authorize_project_id(conn, found["project_id"])
     values = body.model_dump(exclude_unset=True)
     nulls = [k for k, v in values.items() if v is None and k != "price_gbp"]
     if nulls:
         raise HTTPException(422, f"{', '.join(nulls)}: cannot be null")
+    if project := proposal_project(conn, found):
+        response.status_code = 202
+        return radar_tests.propose_start(conn, found, project, values)
+    authorize_project_id(conn, found["project_id"])
     return radar_tests.change(conn, found, values, console(request))
 
 
@@ -401,13 +413,9 @@ def test_review(test_id: int, body: TestReview, request: Request, response: Resp
     found = test_or_404(conn, test_id)
     check_run(conn, body.run_id)
     values = {**body.model_dump(), "author": who(request, body.author)}
-    if access.actor.get() == "gaffer":
-        project = db.row(conn, "SELECT * FROM projects WHERE id=?", (found["project_id"],))
-        if not project:
-            raise HTTPException(403, "this test has no project for the agent to review")
-        if project["agent_mode"] == "propose":
-            response.status_code = 202
-            return radar_tests.propose_review(conn, found, project, values)
+    if project := proposal_project(conn, found):
+        response.status_code = 202
+        return radar_tests.propose_review(conn, found, project, values)
     authorize_project_id(conn, found["project_id"])
     return radar_tests.review(conn, found, values)
 
