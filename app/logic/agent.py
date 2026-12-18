@@ -217,6 +217,17 @@ def check_write_id(conn: sqlite3.Connection, project_id: int | None) -> None:
         check_write(conn, db.row(conn, "SELECT * FROM projects WHERE id = ?", (project_id,)))
 
 
+def can_write_id(conn: sqlite3.Connection, project_id: int | None) -> bool:
+    """For batch reports, skip only the entries refused by the ordinary project check."""
+    try:
+        check_write_id(conn, project_id)
+    except Refused as error:
+        if error.status != 403:
+            raise
+        return False
+    return True
+
+
 def check_write(conn: sqlite3.Connection, project: dict | None) -> None:
     """Apply the current project mode and scope to every ordinary agent write."""
     if access.actor.get() != "gaffer" or project is None:

@@ -72,4 +72,5 @@ def collect_now(name: str):
 
 @router.post("/ingest/mac")
 def ingest_mac(body: schemas.MacIngest, conn=Conn):
+    conn.execute("BEGIN IMMEDIATE")
     return ingest.ingest_mac(conn, body.model_dump())

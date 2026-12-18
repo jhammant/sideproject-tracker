@@ -28,5 +28,10 @@ def decide(conn: sqlite3.Connection, action_id: int, decision: str, note: str = 
         heading = "Approved" if status == "approved" else "Rejected"
         values["result"] = (found["result"] + "\n\n" if found["result"] else "") + f"**{heading}:** {note.strip()}"
     update(conn, "actions", action_id, values)
-    owner.after_decision(conn, agent.action(conn, action_id))      # an owner request is carried out on approval
+    from . import radar_tests
+    decided = agent.action(conn, action_id)
+    if decided["kind"] == radar_tests.REVIEW_KIND:
+        radar_tests.after_decision(conn, decided)
+    else:
+        owner.after_decision(conn, decided)      # an owner request is carried out on approval
     return agent.action(conn, action_id)

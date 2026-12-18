@@ -37,6 +37,7 @@ and sent by the next command that reaches the site.
 from __future__ import annotations   # item_open.py imports this under the Mac's own Python 3.9
 
 import argparse
+import fcntl
 import json
 import math
 import os
@@ -45,6 +46,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -99,11 +101,33 @@ def call(method: str, path: str, body: dict | None = None, timeout: int = 20):
         raise Unreachable(f"could not reach {BASE} ({getattr(e, 'reason', e)})") from None
 
 
+@contextmanager
+def queue_lock():
+    """Lock a stable file because a successful flush replaces or removes the queue itself."""
+    QUEUE.parent.mkdir(parents=True, exist_ok=True)
+    with QUEUE.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def flush(quiet: bool = True) -> int:
-    """Send queued writes, oldest first. Stops at the first one the site cannot be reached for."""
+    """Only one sender at a time. Writers can still append while it waits for the tracker."""
     if not QUEUE.exists():
         return 0
-    lines = [ln for ln in QUEUE.read_text().splitlines() if ln.strip()]
+    with QUEUE.with_suffix(".flush.lock").open("a") as sender:
+        try:
+            fcntl.flock(sender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        return _flush(quiet)
+
+
+def _flush(quiet: bool) -> int:
+    with queue_lock():
+        if not QUEUE.exists():
+            return 0
+        snapshot = QUEUE.read_bytes()
+    lines = [ln for ln in snapshot.splitlines() if ln.strip()]
     sent, left = 0, []
     for n, line in enumerate(lines):
         item = json.loads(line)
@@ -120,10 +144,16 @@ def flush(quiet: bool = True) -> int:
                       file=sys.stderr)
                 break
             print(f"queued change refused and dropped: {item['method']} {item['path']} -> {e}", file=sys.stderr)
-    if left:
-        QUEUE.write_text("\n".join(left) + "\n")
-    else:
-        QUEUE.unlink()
+    with queue_lock():
+        with QUEUE.open("rb") as queue:
+            queue.seek(len(snapshot))
+            appended = queue.read()
+        if left or appended:
+            pending = QUEUE.with_suffix(".tmp")
+            pending.write_bytes(b"".join(line + b"\n" for line in left) + appended)
+            pending.replace(QUEUE)
+        else:
+            QUEUE.unlink()
     if sent and not quiet:
         print(f"sent {sent} queued change{'s' if sent != 1 else ''}")
     return sent
@@ -131,16 +161,16 @@ def flush(quiet: bool = True) -> int:
 
 def write(method: str, path: str, body: dict | None, what: str):
     """A write that survives being away from home: queued when the site cannot be reached."""
-    try:
-        if QUEUE.exists():
-            raise Unreachable("an earlier change is still queued")
-        return call(method, path, body)
-    except Unreachable as e:
-        QUEUE.parent.mkdir(parents=True, exist_ok=True)
-        with QUEUE.open("a") as f:
-            f.write(json.dumps({"method": method, "path": path, "body": body, "what": what}) + "\n")
-        print(f"{e}\nqueued: {what}. It is sent by the next `sp` command that reaches the site.")
-        return None
+    with queue_lock():
+        try:
+            if QUEUE.exists():
+                raise Unreachable("an earlier change is still queued")
+            return call(method, path, body)
+        except Unreachable as e:
+            with QUEUE.open("a") as f:
+                f.write(json.dumps({"method": method, "path": path, "body": body, "what": what}) + "\n")
+            print(f"{e}\nqueued: {what}. It is sent by the next `sp` command that reaches the site.")
+            return None
 
 
 # ---- working out what this folder is ----

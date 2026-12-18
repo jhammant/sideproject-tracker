@@ -11,6 +11,7 @@ from collectors_support import FIXTURES, add_project, conn, no_network, setting 
 
 from app import config, db  # noqa: E402
 from app.collectors import common, pulse  # noqa: E402
+from app.logic import revenue  # noqa: E402
 
 
 @pytest.fixture
@@ -202,6 +203,41 @@ def test_parse_revenue_copes_with_every_shape(revenue, hosts, labels, other):
     parsed = pulse.parse_revenue(revenue)
 
     assert (parsed.hosts, parsed.labels, parsed.other) == (hosts, labels, other)
+
+
+def test_pence_and_host_values_are_checked_before_adding_them(conn, tmp_path, monkeypatch):
+    day = "2026-11-19"
+    account = {"day": {"gbp": 60_000_000_000_000}, "mrr": {"gbp": 60_000_000_000_000}}
+    invalid = {"day": {"gbp": 10**400}, "mrr": {"gbp": 1e308}}
+    day_file(tmp_path, monkeypatch, day, revenue={
+        "stripe": {"a": account, "b": account, "bad": invalid},
+        "adsense": {"sites": {"shop.example": 600_000_000_000, "bad.example": 1e308, "www.shop.example": 600_000_000_000}},
+    })
+
+    pulse.collect(conn)
+    report = revenue.summary(conn, today="2026-11-20")
+
+    assert report["last_30d"] == 2_400_000_000_000
+    assert report["recurring"]["gbp"] == 1_200_000_000_000
+    assert report["sources"][0] == {"source": "adsense", "gbp": 1_200_000_000_000}
+    assert len(report["unattributed"]) == 3
+
+
+def test_legacy_metrics_and_manual_overrides_keep_the_single_input_limit(tmp_path):
+    with db.session(tmp_path / "old.db") as conn:
+        conn.execute("""CREATE TABLE project_metrics (project_id INTEGER, day TEXT, metric TEXT, value REAL,
+                        source TEXT, PRIMARY KEY (project_id, day, metric))""")
+        conn.execute("INSERT INTO project_metrics VALUES (1, '2026-11-19', 'revenue_gbp', 1200000000000, 'pulse')")
+
+        db.init(conn)
+        before = revenue.by_day(conn, "2026-11-19", "2026-11-19")
+        db.put_project_metric(conn, 1, "2026-11-19", "revenue_gbp", 1_200_000_000_000, "pulse", input_count=2)
+        combined = revenue.by_day(conn, "2026-11-19", "2026-11-19")
+        db.put_project_metric(conn, 1, "2026-11-19", "revenue_gbp", 1_200_000_000_000, "manual")
+        overridden = revenue.by_day(conn, "2026-11-19", "2026-11-19")
+
+    assert before == overridden == {}
+    assert combined == {"2026-11-19": 1_200_000_000_000}
 
 
 def test_edge_numbers_do_not_overwrite_what_posthog_measured(conn, pulse_days):

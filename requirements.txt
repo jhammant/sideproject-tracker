@@ -1,5 +1,7 @@
 fastapi==0.115.6
 uvicorn[standard]==0.34.0
 httpx==0.28.1
+# The collector's pinned DNS transport uses this version's connection pool backend.
+httpcore==1.0.9
 cryptography==46.0.5
 pytest==8.3.4

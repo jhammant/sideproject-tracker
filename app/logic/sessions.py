@@ -194,23 +194,33 @@ LIVE_ACTION_JOIN = "LEFT JOIN live_sessions ls ON ls.kind = 'action' AND ls.ref 
 
 
 def report_live(conn: sqlite3.Connection, reported: list[dict], at: datetime | None = None) -> dict:
-    """PUT /api/sessions/live: the Mac's whole list of running item sessions replaces the last one. A session for an
-    item the tracker does not have (deleted since) is dropped and named in `dropped`; the last report of an item wins.
+    """PUT /api/sessions/live replaces only the sessions the caller may write. Missing or protected items are
+    named in `dropped`. The last report of an item wins.
     `reported`: checked dicts of kind, ref, status, remote_url, started_at."""
     at = at or datetime.now(timezone.utc)
-    from .agent import check_write_id
+    from .agent import Refused, can_write_id
 
-    for row in conn.execute("SELECT DISTINCT project_id FROM live_sessions"):
-        check_write_id(conn, row["project_id"])
+    protected, replaceable = set(), set()
+    for row in conn.execute("SELECT kind, ref, project_id FROM live_sessions"):
+        keys = replaceable if can_write_id(conn, row["project_id"]) else protected
+        keys.add((row["kind"], row["ref"]))
     keep, dropped = {}, []
+    refused = False
     for s in reported:
-        found = item(conn, s["kind"], int(s["ref"]))
+        key = s["kind"], int(s["ref"])
+        found = item(conn, *key)
         if not found:
-            dropped.append({"kind": s["kind"], "ref": int(s["ref"])})
+            dropped.append({"kind": key[0], "ref": key[1]})
             continue
-        check_write_id(conn, found["project_id"])
-        keep[(s["kind"], int(s["ref"]))] = (found["project_id"], s)
-    conn.execute("DELETE FROM live_sessions")
+        if key in protected or not can_write_id(conn, found["project_id"]):
+            refused = True
+            replaceable.discard(key)
+            dropped.append({"kind": key[0], "ref": key[1]})
+            continue
+        keep[key] = (found["project_id"], s)
+    if refused and not keep:
+        raise Refused(403, "no reported session is on a writable project")
+    conn.executemany("DELETE FROM live_sessions WHERE kind = ? AND ref = ?", replaceable)
     for (kind, ref), (project_id, s) in keep.items():
         url = s.get("remote_url") or ""
         conn.execute("""INSERT INTO live_sessions(kind, ref, project_id, status, remote_url, started_at, seen_at)

@@ -3,7 +3,8 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from .. import config, db
-from .util import days_between, get_setting, set_setting, shift, valid_number
+from .revenue import pulse_days
+from .util import days_between, get_setting, set_setting, shift
 
 # Minutes between runs, from the spec. A collector that is not listed here has no known schedule.
 EVERY_MINUTES = {"pulse": 30, "loom": 30, "probe": 5, "audit": 24 * 60, "github": 6 * 60, "posthog": 6 * 60}
@@ -153,29 +154,24 @@ def revenue(conn: sqlite3.Connection, today: str | None = None) -> dict:
     currencies (never converted). `map` is label -> project slug: what the collector uses on its next run."""
     today = today or db.today()
     since = shift(today, -REVENUE_DAYS)
-    days = get_setting(conn, "pulse_revenue", {}) or {}
     loose: dict = {}
     other: dict = {}
-    total = attributed = 0.0
-    for day, entry in days.items() if isinstance(days, dict) else []:
-        if not since <= day < today or not isinstance(entry, dict):
+    total = attributed = unattributed = 0.0
+    for day, entry in pulse_days(conn).items():
+        if not since <= day < today:
             continue
-        if valid_number(entry.get("total_gbp")):
-            total += entry["total_gbp"]
-        if valid_number(entry.get("attributed_gbp")):
-            attributed += entry["attributed_gbp"]
-        for label, amount in (entry.get("unattributed") or {}).items():
-            if not valid_number(amount):
-                continue
+        total += entry["total_gbp"]
+        attributed += entry["attributed_gbp"]
+        unattributed += entry["unattributed_gbp"]
+        for label, amount in entry["unattributed"].items():
             found = loose.setdefault(label, {"label": label, "gbp": 0.0, "days": 0})
-            found["gbp"] = round(found["gbp"] + (amount or 0), 2)
+            found["gbp"] = round(found["gbp"] + amount, 2)
             found["days"] += 1
-        for currency, amount in (entry.get("other_currencies") or {}).items():
-            if valid_number(amount):
-                other[currency] = round(other.get(currency, 0.0) + amount, 2)
+        for currency, amount in entry["other_currencies"].items():
+            other[currency] = round(other.get(currency, 0.0) + amount, 2)
     mapped = get_setting(conn, "pulse_revenue_map", {}) or {}
     return {"days": REVENUE_DAYS, "total_gbp": round(total, 2), "attributed_gbp": round(attributed, 2),
-            "unattributed_gbp": round(sum(e["gbp"] for e in loose.values()), 2),
+            "unattributed_gbp": round(unattributed, 2),
             "unattributed": sorted(loose.values(), key=lambda e: (-e["gbp"], e["label"])),
             "other_currencies": other, "map": mapped if isinstance(mapped, dict) else {}}
 

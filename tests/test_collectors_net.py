@@ -88,6 +88,15 @@ def test_fetch_pins_every_hop_to_the_address_it_validated():
     assert lookups == ["example.com", "www.example.com"]
 
 
+def test_collector_transport_dependencies_are_pinned_to_the_tested_pair():
+    requirements = pathlib.Path(__file__).resolve().parents[1] / "requirements.txt"
+
+    pins = requirements.read_text().splitlines()
+
+    assert "httpx==0.28.1" in pins
+    assert "httpcore==1.0.9" in pins
+
+
 def test_real_transport_connects_to_the_pin_without_changing_the_request_host(monkeypatch):
     connected = []
 

@@ -23,7 +23,7 @@ The test's life
   figures when it leaves them out), what was spent, and the verdict. build needs the bar met, and from the sign-up
   rate also MIN_VISITS visitors (until the test has been extended MAX_EXTENDS times, or the owner reviews it); kill is
   final unless the owner reopens the opportunity; extend runs the test for another `days` (at most twice). The review is
-  written into the test, the opportunity and the idea project.
+  written into the test, the opportunity and the idea project after operator approval in propose mode.
 - The bar, the price and the length are the owner's to change (from the console's own page).
 
 Radar part 2 (24 Nov 2026): the page task carries the brief's validation spec (headline, subhead, bullets, call to
@@ -37,7 +37,7 @@ from datetime import date, timedelta
 
 from .. import config, db
 from . import funnel, planning, portfolio, projects as project_logic, sessions, spend
-from .agent import Refused
+from .agent import Refused, check_scope
 from .radar import decide, loaded, scrub
 from .util import clean_host, insert, shift, span, update
 
@@ -50,6 +50,7 @@ MIN_VISITS = 100              # a sign-up rate from fewer visitors is not a pass
 LATEST_START_DAYS = 30        # how far ahead the page's first day may be set
 CATEGORY = "Demand tests"
 VERDICTS = ("build", "kill", "extend")
+REVIEW_KIND = "demand_review"
 OWNER_FIELDS = ("bar_signup_pct", "bar_preorders", "price_gbp", "days")
 SIGNUP_EVENT = "signup"
 PREORDER_EVENT = "paid"
@@ -372,18 +373,19 @@ def change(conn: sqlite3.Connection, test: dict, values: dict, from_console: boo
     if started and ("days" in out or "started_on" in out):
         extends = sum(1 for r in loaded(test["reviews"], []) if r.get("verdict") == "extend")
         out["ends_on"] = (date.fromisoformat(started) + timedelta(days=days * (1 + extends))).isoformat()
+    if any(test[k] != v for k, v in out.items()):
+        supersede_review(conn, test["id"])
     out["updated_at"] = db.now()
     update(conn, "demand_tests", test["id"], out)
     return test_out(conn, row(conn, test["id"]))
 
 
-def review(conn: sqlite3.Connection, test: dict, body: dict, today: str | None = None) -> dict:
-    """Day 7: the figures, the verdict and why, written into the test, its opportunity and its idea project. A figure
+def prepare_review(conn: sqlite3.Connection, test: dict, body: dict, today: str) -> dict:
+    """Day 7: validate the figures and verdict before proposing or filing them. A figure
     left out is the tracker's measured one (422 when that was not measured either). `build` needs the bar met; met by
     the sign-up rate alone it also needs MIN_VISITS visitors, until the test has been extended MAX_EXTENDS times or
     the owner reviews it from the console (`author` 'owner' is only ever the console's: the API turns anyone else's into
     'api')."""
-    today = today or db.today()
     if test["status"] != "running":
         raise Refused(409, f"the test is {test['status']}: only a running test is reviewed"
                       + (" (set page_url and started_on when the page is live)" if test["status"] == "building"
@@ -436,7 +438,71 @@ def review(conn: sqlite3.Connection, test: dict, body: dict, today: str | None =
              "measured": {k: counted.get(k) for k in ("from", "to", "visits", "signups", "preorders")}
              if counted else None,
              "author": author, "run_id": body.get("run_id")}
-    reviews = loaded(test["reviews"], []) + [filed]
+    return filed
+
+
+def propose_review(conn: sqlite3.Connection, test: dict, project: dict, body: dict) -> dict:
+    """Keep the validated figures separate from the approval text. A retry cannot replace a pending verdict."""
+    check_scope(conn, project, "agent")
+    filed = prepare_review(conn, test, body, db.today())
+    pending = db.row(conn, "SELECT * FROM demand_review_requests WHERE test_id = ?", (test["id"],))
+    if pending:
+        previous = json.loads(pending["review"])
+        if any(previous[k] != filed[k] for k in ("verdict", "visits", "signups", "preorders", "cost_gbp", "why")):
+            raise Refused(409, "a different review already awaits approval for this test")
+        return {"action_id": pending["action_id"], "verdict": filed["verdict"]}
+    title = f"Record {filed['verdict']} for validation test #{test['id']} ending {test['ends_on']}"
+    detail = (f"{filed['signups']} of {filed['visits']} visitors joined ({filed['figures']}). "
+              + (f"{filed['preorders']} pre-orders. " if filed["preorders"] is not None else "")
+              + f"£{filed['cost_gbp']:,.2f} spent. The bar is {bar_text(test)}.\n\n{filed['why']}")
+    action_id = insert(conn, "actions", {"project_id": project["id"], "run_id": filed["run_id"],
+                       "title": title, "detail": detail, "kind": REVIEW_KIND, "author": "agent",
+                       "risk": "approval", "status": "proposed", "created_at": db.now()})
+    insert(conn, "demand_review_requests", {"action_id": action_id, "test_id": test["id"], "review": json.dumps(filed)})
+    return {"action_id": action_id, "verdict": filed["verdict"]}
+
+
+def supersede_review(conn: sqlite3.Connection, test_id: int) -> None:
+    """Changing the test or reviewing it directly cancels a pending decision on the old terms."""
+    conn.execute("""UPDATE actions SET status='failed', done_at=?, result='Superseded by a change to the test'
+                    WHERE id IN (SELECT action_id FROM demand_review_requests WHERE test_id=?)""", (db.now(), test_id))
+    conn.execute("DELETE FROM demand_review_requests WHERE test_id=?", (test_id,))
+
+
+def after_decision(conn: sqlite3.Connection, action: dict) -> None:
+    pending = db.row(conn, "SELECT * FROM demand_review_requests WHERE action_id=?", (action["id"],))
+    if not pending:
+        raise Refused(409, "this review is no longer pending")
+    conn.execute("DELETE FROM demand_review_requests WHERE action_id=?", (action["id"],))
+    if action["status"] == "rejected":
+        return
+    test = row(conn, pending["test_id"])
+    if action["approver"] != "owner" or action["project_agent_mode"] == "off":
+        raise Refused(403, "only the operator may approve a review on an enabled project")
+    if test["project_id"] != action["project_id"] or test["status"] != "running":
+        raise Refused(409, "this test has changed")
+    project = db.row(conn, "SELECT * FROM projects WHERE id=?", (test["project_id"],))
+    check_scope(conn, project, "agent")
+    # The approval covers the proposed figures, including any that were still unmeasured.
+    file_review(conn, test, json.loads(pending["review"]))
+    update(conn, "actions", action["id"], {"status": "done", "done_at": db.now()})
+
+
+def review(conn: sqlite3.Connection, test: dict, body: dict, today: str | None = None) -> dict:
+    """A direct review takes precedence over a pending proposal."""
+    today = today or db.today()
+    filed = prepare_review(conn, test, body, today)
+    supersede_review(conn, test["id"])
+    return file_review(conn, test, filed, today)
+
+
+def file_review(conn: sqlite3.Connection, test: dict, filed: dict, today: str | None = None) -> dict:
+    """Write a validated review into the test, the opportunity and the project notes."""
+    verdict, visits, signups = filed["verdict"], filed["visits"], filed["signups"]
+    preorders, rate = filed["preorders"], filed["signup_pct"]
+    previous = loaded(test["reviews"], [])
+    extends = sum(1 for r in previous if r.get("verdict") == "extend")
+    reviews = previous + [filed]
     values = {"reviews": json.dumps(reviews), "updated_at": db.now()}
     if verdict == "extend":
         values["ends_on"] = (date.fromisoformat(test["ends_on"]) + timedelta(days=test["days"])).isoformat()

@@ -61,8 +61,9 @@ class LiveReport(schemas.Body):
 
 @router.put("/sessions/live")
 def report_live(body: LiveReport, conn=Conn):
-    """The Mac's whole list of running item sessions (skills/sideproject/scripts/item_open.py), replacing the last.
+    """The Mac's running item sessions replace its previous report for projects the caller may update.
     Each item's link then carries `live`; the Gaffer card lists them under "Running now"."""
+    conn.execute("BEGIN IMMEDIATE")
     return sessions.report_live(conn, [s.model_dump() for s in body.sessions])
 
 

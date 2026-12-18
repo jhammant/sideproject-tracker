@@ -17,7 +17,8 @@ import sqlite3
 
 from .. import db
 from . import attention, catalogue, health
-from .util import MEASUREMENT_RANGE_SQL, days_between, get_setting, pct_change, repo_key, shift, span, sum_numbers, tidy, valid_number
+from .util import (MEASUREMENT_RANGE_SQL, PROJECT_RANGE_SQL, days_between, get_setting, pct_change,
+                   repo_key, shift, span, sum_numbers, tidy, valid_number)
 
 HOST_SUMMED = ("visitors", "views", "errors", "callers", "calls")
 HOST_AVERAGED = ("uptime_pct", "response_ms")
@@ -176,7 +177,7 @@ def compare_weeks(visitors: dict, week: list[str], previous_week: list[str], sou
 def project_metric_sums(conn: sqlite3.Connection, metric: str, start: str, end: str) -> dict:
     found = db.rows(conn, f"""
         SELECT project_id, SUM(value) AS value FROM project_metrics
-        WHERE metric = ? AND day BETWEEN ? AND ? AND value {MEASUREMENT_RANGE_SQL}
+        WHERE metric = ? AND day BETWEEN ? AND ? AND value {PROJECT_RANGE_SQL}
         GROUP BY project_id""", (metric, start, end))
     return {r["project_id"]: r["value"] for r in found if math.isfinite(r["value"])}
 
@@ -186,14 +187,13 @@ def latest_project_metrics(conn: sqlite3.Connection, on_or_before: str = "9999-1
     found = db.rows(conn, f"""
         SELECT pm.project_id, pm.metric, pm.value, pm.day
         FROM project_metrics pm
-        JOIN (SELECT project_id, metric, MAX(day) AS day FROM project_metrics WHERE day <= ? AND value {MEASUREMENT_RANGE_SQL}
+        JOIN (SELECT project_id, metric, MAX(day) AS day FROM project_metrics WHERE day <= ? AND value {PROJECT_RANGE_SQL}
               GROUP BY project_id, metric) newest
           ON newest.project_id = pm.project_id AND newest.metric = pm.metric AND newest.day = pm.day""",
                     (on_or_before,))
     out: dict = {}
     for r in found:
-        if valid_number(r["value"]):
-            out.setdefault(r["project_id"], {})[r["metric"]] = {"value": r["value"], "day": r["day"]}
+        out.setdefault(r["project_id"], {})[r["metric"]] = {"value": r["value"], "day": r["day"]}
     return out
 
 
@@ -557,9 +557,10 @@ def metric_series(conn: sqlite3.Connection, project_id: int, days: int, today: s
           AND (hm.metric NOT IN ('visitors', 'views', 'errors', 'callers', 'calls') OR hm.day <= :as_of)
         ORDER BY hm.day""", {"project": project_id, "start": dates[0], "end": dates[-1], "as_of": as_of,
                              "recent": shift(as_of, -(SERIES_DAYS - 1))})
-    own_rows = db.rows(conn, """
+    own_rows = db.rows(conn, f"""
         SELECT day, metric, value, source FROM project_metrics
-        WHERE project_id = ? AND day BETWEEN ? AND ? ORDER BY day""", (project_id, dates[0], dates[-1]))
+        WHERE project_id = ? AND day BETWEEN ? AND ? AND value {PROJECT_RANGE_SQL} ORDER BY day""",
+                       (project_id, dates[0], dates[-1]))
 
     def blank() -> list:
         return [None] * len(dates)
@@ -582,8 +583,6 @@ def metric_series(conn: sqlite3.Connection, project_id: int, days: int, today: s
         if metric in series:
             series[metric] = [None if v is None else round(v / n, 2) for v, n in zip(series[metric], counts[metric])]
     for r in own_rows:
-        if not valid_number(r["value"]):
-            continue
         series.setdefault(r["metric"], blank())[index[r["day"]]] = r["value"]
         sources[r["metric"]] = r["source"]
 

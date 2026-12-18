@@ -44,7 +44,7 @@ import math
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import ConfigDict, Field, StringConstraints, model_validator
 
@@ -381,6 +381,7 @@ def test_one(test_id: int, conn=Conn):
 def test_change(test_id: int, body: TestChange, request: Request, conn=Conn):
     """`page_url` and `started_on` when the page is live (starts the clock). The bar, the price and the length are
     the owner's: 403 unless they come from the console's own page."""
+    conn.execute("BEGIN IMMEDIATE")
     found = test_or_404(conn, test_id)
     authorize_project_id(conn, found["project_id"])
     values = body.model_dump(exclude_unset=True)
@@ -391,15 +392,24 @@ def test_change(test_id: int, body: TestChange, request: Request, conn=Conn):
 
 
 @router.post("/tests/{test_id}/review", status_code=201)
-def test_review(test_id: int, body: TestReview, request: Request, conn=Conn):
+def test_review(test_id: int, body: TestReview, request: Request, response: Response, conn=Conn):
     """Day 7 (on or after ends_on): visits, sign-ups, pre-orders (the tracker's measured figures for any left out),
     what was spent and the verdict. build needs the bar met (409 otherwise), and from the sign-up rate alone at least
     MIN_VISITS visitors until the test has been extended twice; kill closes the opportunity for good unless the owner
-    reopens it; extend runs it another `days`. `author` 'owner' counts only from the console (anyone else is 'api')."""
+    reopens it; extend runs it another `days`. Gaffer's reviews in propose mode return 202 pending approval."""
+    conn.execute("BEGIN IMMEDIATE")
     found = test_or_404(conn, test_id)
-    authorize_project_id(conn, found["project_id"])
     check_run(conn, body.run_id)
-    return radar_tests.review(conn, found, {**body.model_dump(), "author": who(request, body.author)})
+    values = {**body.model_dump(), "author": who(request, body.author)}
+    if access.actor.get() == "gaffer":
+        project = db.row(conn, "SELECT * FROM projects WHERE id=?", (found["project_id"],))
+        if not project:
+            raise HTTPException(403, "this test has no project for the agent to review")
+        if project["agent_mode"] == "propose":
+            response.status_code = 202
+            return radar_tests.propose_review(conn, found, project, values)
+    authorize_project_id(conn, found["project_id"])
+    return radar_tests.review(conn, found, values)
 
 
 @router.post("/tests/{test_id}/plan", status_code=201)

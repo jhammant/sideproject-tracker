@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS project_metrics (
   project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   day TEXT NOT NULL, metric TEXT NOT NULL,
   value REAL NOT NULL, source TEXT NOT NULL DEFAULT '',
+  input_count INTEGER NOT NULL DEFAULT 1,      -- upper bound on the validated inputs in a Pulse subtotal
   PRIMARY KEY (project_id, day, metric)
 );
 
@@ -395,7 +396,7 @@ CREATE INDEX IF NOT EXISTS sessions_project ON sessions(project_id, at);
 
 -- Running Claude Code sessions, one per item (23 Nov 2026, version 2: app/logic/sessions.py). The sessions run in herdr
 -- on the owner's Mac, which the tracker cannot see: skills/sideproject/scripts/item_open.py reports the whole list
--- (PUT /api/sessions/live) when it opens or finishes one and every few minutes, and each report replaces this table.
+-- (PUT /api/sessions/live) when it opens or finishes one and every few minutes. Reports replace writable rows.
 CREATE TABLE IF NOT EXISTS live_sessions (
   kind TEXT NOT NULL,                           -- task | action
   ref INTEGER NOT NULL,                         -- the task's or action's id
@@ -498,6 +499,13 @@ CREATE TABLE IF NOT EXISTS demand_tests (
   author TEXT NOT NULL DEFAULT 'owner',
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
   planned_at TEXT                               -- Plan the build: when the build tasks were made from the brief
+);
+
+-- One outstanding verdict per test. Only an operator decision can apply the proposed figures.
+CREATE TABLE IF NOT EXISTS demand_review_requests (
+  test_id INTEGER PRIMARY KEY REFERENCES demand_tests(id) ON DELETE CASCADE,
+  action_id INTEGER NOT NULL UNIQUE REFERENCES actions(id) ON DELETE CASCADE,
+  review TEXT NOT NULL
 );
 
 -- Credential used for a successful database write. Keep request bodies, headers and query strings out of the log.

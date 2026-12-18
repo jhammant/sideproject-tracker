@@ -13,6 +13,8 @@ METRIC_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 MAX_VALUE = 1_000_000_000_000
 MEASUREMENT_RANGE_SQL = f"BETWEEN -{MAX_VALUE} AND {MAX_VALUE}"
+# Pulse can combine several checked accounts in one project metric. Manual and legacy rows have one input.
+PROJECT_RANGE_SQL = f"BETWEEN -{MAX_VALUE} * input_count AND {MAX_VALUE} * input_count"
 
 
 def valid_number(value) -> bool:

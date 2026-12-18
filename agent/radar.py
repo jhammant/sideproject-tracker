@@ -1075,7 +1075,12 @@ def review_tests(ledger, today: date, run_id: int | None, report: dict) -> None:
         review = judge(test, figures)
         status, answer = run.call("POST", f"/api/demand/tests/{tid}/review",
                                   {**review, "run_id": run_id, "author": "agent"})
-        if status in (200, 201):
+        if status == 202:
+            ledger.record_review(key)
+            pending = f"{name}: {review['verdict']} awaits approval (action #{answer['action_id']})"
+            report["log"].append(pending)
+            report["reviews"].append(pending)
+        elif status in (200, 201):
             ledger.record_review(key)
             report["log"].append(f"{name}: {review['verdict']} ({review['why']})")
             orders = review["preorders"]

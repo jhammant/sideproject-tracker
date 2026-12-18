@@ -21,7 +21,8 @@ the tracker. Skip everything else and follow "Work one item with the owner" belo
 
 The site answers only at home or on the VPN. Away from both, reads fail with a plain message and writes are
 queued in `~/.sideprojects/queue.jsonl`. The next `sp` command retries them in order. A timeout, HTTP 408, 429
-or 5xx pauses the queue and new writes wait behind it. Tell the owner when
+or 5xx pauses the queue and new writes wait behind it. Only one command flushes at a time. Writes added
+during a flush, including session events from the item opener, stay in order for the next flush. Tell the owner when
 something was queued rather than sent.
 
 ## What counts as a side project

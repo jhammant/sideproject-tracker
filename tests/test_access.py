@@ -13,6 +13,7 @@ from app.main import create_app
 from test_api_support import make_app, sql
 from test_api_review_fixes import discovered
 from test_api_spend import AD, KEY, approved_item, spending_allowed
+from test_api_radar import started_test
 import test_api_radar_briefs as radar
 
 OWNER = {"Authorization": "Bearer example-operator"}
@@ -373,27 +374,90 @@ def test_session_logging_cannot_create_learning_tasks_or_replace_protected_live_
     ended = tracker.post("/api/sessions", headers=GAFFER, json={**ref, "event": "ended", "needed": "agent",
                                                               "outcome": "partial", "fix": "Extra work"})
     cleared = tracker.put("/api/sessions/live", headers=GAFFER, json={"sessions": []})
+    replaced = tracker.put("/api/sessions/live", headers=GAFFER, json={"sessions": [{**ref, "status": "idle"}]})
 
-    assert (ended.status_code, cleared.status_code) == (403, 403)
+    assert (ended.status_code, cleared.status_code, replaced.status_code) == (403, 200, 403)
     assert not sql(tracker, "SELECT id FROM tasks WHERE title LIKE '%Extra work%'")
     assert not sql(tracker, "SELECT id FROM sessions")
     assert sql(tracker, "SELECT ref FROM live_sessions") == [{"ref": task["id"]}]
 
 
-@pytest.mark.parametrize("payload", [
-    {"repos": [{"path": "~/dev/pailpal", "commits_7d": 44}]},
-    {"domains": [{"domain": "pailpal.example", "renew_gbp": 940}]},
-])
-def test_mac_ingest_rolls_back_the_whole_batch_for_a_protected_project(tracker, payload):
+@pytest.mark.parametrize("expired", [False, True])
+def test_worker_replaces_only_writable_sessions_even_after_expiry(tracker, expired):
+    old = tracker.get("/api/tasks?project=pailpal").json()["items"][0]["id"]
+    active = tracker.post("/api/tasks", json={"project": "minigame", "title": "Active"}).json()["id"]
+    path = "/api/sessions/live"
+    before = {"kind": "task", "ref": old, "status": "idle"}
+    after = {"kind": "task", "ref": active}
+    tracker.put(path, headers=GAFFER, json={"sessions": [before]}).raise_for_status()
     protect(tracker)
-    payload["repos"] = [{"path": "/extra-repo"}, *payload.get("repos", [])]
+    if expired:
+        sql(tracker, "UPDATE live_sessions SET seen_at='2020-01-01T00:00:00Z'")
+    original = sql(tracker, "SELECT * FROM live_sessions")
+
+    added = tracker.put(path, headers=GAFFER, json={"sessions": [after]})
+    mixed = tracker.put(path, headers=GAFFER, json={"sessions": [after, {**before, "status": "working"}]})
+    cleared = tracker.put(path, headers=GAFFER, json={"sessions": []})
+
+    assert added.status_code == mixed.status_code == cleared.status_code == 200
+    assert {s["ref"] for s in added.json()["live"]} == ({active} if expired else {active, old})
+    assert mixed.json()["dropped"] == [{"kind": "task", "ref": old}]
+    assert sql(tracker, "SELECT * FROM live_sessions") == original
+
+
+@pytest.mark.parametrize("mode", ["off", "propose"])
+def test_mac_ingest_skips_protected_matches_without_losing_other_updates(tracker, mode):
+    protect(tracker, mode)
+    tracker.patch("/api/projects/minigame", json={"local_path": "~/dev/minigame"}).raise_for_status()
+    payload = {"repos": [{"path": "/extra-repo"}, {"path": "~/dev/pailpal", "commits_7d": 44},
+                         {"path": "~/dev/minigame", "commits_7d": 4}],
+               "domains": [{"domain": "pailpal.example", "renew_gbp": 940}],
+               "hlsites": [{"url": "https://pailpal.example/"}], "railway": [{"project": "pailpal"}]}
 
     response = tracker.post("/api/ingest/mac", headers=GAFFER, json=payload)
 
-    assert response.status_code == 403
-    assert not sql(tracker, "SELECT id FROM discovered WHERE key='/extra-repo'")
-    assert not sql(tracker, "SELECT value FROM project_metrics WHERE metric='commits'")
+    assert response.status_code == 200
+    assert response.json()["repos"] == {"matched": 1, "discovered": 1}
+    assert {s["kind"] for s in response.json()["skipped"]} == {"local_repo", "domain", "hlsite", "railway"}
+    assert sql(tracker, "SELECT key FROM discovered WHERE state='new'") == [{"key": "/extra-repo"}]
+    assert sql(tracker, "SELECT p.slug, m.value FROM projects p JOIN project_metrics m ON m.project_id=p.id "
+                        "WHERE metric='commits'") == [{"slug": "minigame", "value": 4}]
     assert sql(tracker, "SELECT amount_gbp FROM costs") == [{"amount_gbp": 12}]
+
+
+def test_mac_ingest_counts_a_shared_checkout_once_when_one_project_is_protected(tracker):
+    tracker.patch("/api/projects/minigame", json={"local_path": "~/dev/pailpal"}).raise_for_status()
+    protect(tracker)
+
+    response = tracker.post("/api/ingest/mac", headers=GAFFER, json={"repos": [{"path": "~/dev/pailpal"}]})
+
+    assert response.json()["repos"] == {"matched": 1, "discovered": 0}
+    assert [m["project"] for m in response.json()["matched"]] == ["minigame"]
+    assert len(response.json()["skipped"]) == 1
+
+
+def test_mac_sync_client_finishes_with_an_out_of_scope_checkout(tracker, monkeypatch, tmp_path):
+    from sync import mac_sync
+
+    tracker.post("/api/agent/scope", json={"focus": "earning"}).raise_for_status()
+    tracker.patch("/api/projects/minigame", json={"local_path": "~/dev/minigame"}).raise_for_status()
+    repos = [{"path": f"~/dev/{slug}", "commits_7d": 6} for slug in ("minigame", "pailpal")]
+    monkeypatch.setattr(mac_sync, "tracked", lambda *args: [])
+    monkeypatch.setattr(mac_sync, "gather_repos", lambda *args: (repos, {}))
+    monkeypatch.setattr(mac_sync, "gather_hlsites", lambda *args: ([], 0))
+    monkeypatch.setattr(mac_sync, "gather_railway", lambda *args: [])
+    monkeypatch.setattr(mac_sync, "gather_domains", lambda: [])
+
+    def post(url, payload):
+        response = tracker.post(url, headers=GAFFER, json=payload)
+        return response.status_code, response.text
+
+    monkeypatch.setattr(mac_sync, "post", post)
+    status = mac_sync.main(["--root", str(tmp_path), "--url", str(tracker.base_url)])
+
+    assert status == 0
+    assert sql(tracker, "SELECT p.slug FROM project_metrics m JOIN projects p ON p.id=m.project_id "
+                        "WHERE m.metric='commits'") == [{"slug": "pailpal"}]
 
 
 def test_spend_actual_and_trial_changes_check_the_item_project(tracker):
@@ -443,6 +507,60 @@ def test_demand_test_cannot_attach_a_host_or_file_a_review_on_an_off_project(tra
 
     assert (changed.status_code, reviewed.status_code) == (403, 403)
     assert not sql(tracker, "SELECT id FROM project_hosts WHERE host='trial.example'")
+
+
+def test_review_proposal_is_immutable_and_rejection_leaves_the_test_running(tracker):
+    opportunity, trial = started_test(tracker)
+    path = f"/api/demand/tests/{trial['id']}"
+    body = {"visits": 400, "signups": 1, "verdict": "kill", "why": "Too few joined", "author": "owner"}
+
+    first = tracker.post(path + "/review", headers=GAFFER, json=body)
+    again = tracker.post(path + "/review", headers=GAFFER, json=body)
+    changed = tracker.post(path + "/review", headers=GAFFER, json={**body, "verdict": "extend"})
+    action = f"/api/actions/{first.json()['action_id']}"
+    edited = tracker.patch(action, headers=GAFFER, json={"detail": "Only extend it"})
+    rejected = tracker.post(action + "/reject")
+
+    assert first.status_code == again.status_code == 202 and first.json() == again.json()
+    assert changed.status_code == edited.status_code == 409
+    assert rejected.json()["status"] == "rejected"
+    assert tracker.get(path).json()["reviews"] == []
+    assert tracker.get(f"/api/demand/opportunities/{opportunity}").json()["state"] == "testing"
+    assert not sql(tracker, "SELECT id FROM notes WHERE kind='review'")
+
+
+@pytest.mark.parametrize("change, expected", [("off", 403), ("bar", 409)])
+def test_review_approval_cannot_apply_a_stale_proposal(tracker, change, expected):
+    _, trial = started_test(tracker)
+    path = f"/api/demand/tests/{trial['id']}"
+    body = {"visits": 400, "signups": 20, "verdict": "build", "why": "Passed the bar"}
+    proposal = tracker.post(path + "/review", headers=GAFFER, json=body).json()
+    if change == "off":
+        tracker.patch(f"/api/projects/{trial['project']['slug']}", json={"agent_mode": "off"}).raise_for_status()
+    else:
+        tracker.patch(path, json={"bar_signup_pct": 6}).raise_for_status()
+
+    decision = tracker.post(f"/api/actions/{proposal['action_id']}/approve")
+
+    assert decision.status_code == expected
+    assert tracker.get(path).json()["reviews"] == []
+
+
+def test_review_approval_keeps_the_figures_the_operator_saw(tracker):
+    _, trial = started_test(tracker)
+    path = f"/api/demand/tests/{trial['id']}"
+    tracker.patch(path, json={"price_gbp": 10}).raise_for_status()
+    body = {"visits": 400, "signups": 20, "verdict": "build", "why": "Passed the bar"}
+    proposed = tracker.post(path + "/review", headers=GAFFER, json=body).json()
+    sql(tracker, "INSERT INTO funnel_events(host, day, event, count) VALUES ('garden.example.com', ?, 'paid', 3)",
+        (trial["started_on"],))
+
+    tracker.post(f"/api/actions/{proposed['action_id']}/approve").raise_for_status()
+    reviewed = tracker.get(path).json()
+
+    assert reviewed["measured"]["preorders"] == 3
+    assert reviewed["review"]["preorders"] is None
+    assert reviewed["review"]["author"] == "agent"
 
 
 def test_demand_outcome_checks_the_handed_task_project(tracker):

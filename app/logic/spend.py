@@ -42,7 +42,7 @@ import sqlite3
 from .. import access, config, db
 from . import campaigns, identity, notify, panels, planning, spend_case
 from .agent import Refused, action as action_row, check_new, check_scope, shown
-from .util import MEASUREMENT_RANGE_SQL, get_setting, insert, set_setting, shift, update
+from .util import PROJECT_RANGE_SQL, get_setting, insert, set_setting, shift, update
 
 log = logging.getLogger("sideprojects.spend")
 
@@ -324,7 +324,7 @@ def revenue_since(conn: sqlite3.Connection, project_id: int, env: dict, today: s
     only. Unknown is £0; so is a figure typed in by hand, and so is everything once a host or revenue label was added
     to the project after the owner last set the envelope (anyone could have done either)."""
     known = conn.execute("SELECT 1 FROM project_metrics WHERE project_id = ? AND metric = 'revenue_gbp' "
-                         f"AND source != 'manual' AND value {MEASUREMENT_RANGE_SQL} LIMIT 1", (project_id,)).fetchone() is not None
+                         f"AND source != 'manual' AND value {PROJECT_RANGE_SQL} LIMIT 1", (project_id,)).fetchone() is not None
     yesterday = shift(today, -1)
     out = {"gbp": 0.0, "known": known, "from": None, "to": yesterday, "counted": False, "why": ""}
     if not env["started_at"]:
@@ -337,7 +337,7 @@ def revenue_since(conn: sqlite3.Connection, project_id: int, env: dict, today: s
         return out
     took = conn.execute(f"""SELECT COALESCE(SUM(value), 0) FROM project_metrics
                            WHERE project_id = ? AND metric = 'revenue_gbp' AND source != 'manual'
-                             AND value {MEASUREMENT_RANGE_SQL} AND day BETWEEN ? AND ?""", (project_id, start, yesterday)).fetchone()[0]
+                             AND value {PROJECT_RANGE_SQL} AND day BETWEEN ? AND ?""", (project_id, start, yesterday)).fetchone()[0]
     out.update(gbp=pounds(took if start <= yesterday else 0.0), counted=True)
     return out
 

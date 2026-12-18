@@ -345,3 +345,56 @@ def test_unattributed_pulse_figures_use_the_same_completed_days_as_revenue(clien
 
     assert loose["unattributed_gbp"] == revenue["last_30d"] == overview["revenue"]["last_30d"] == 12
     assert loose["unattributed"][0]["days"] == 2
+
+
+@pytest.mark.parametrize("mapped", [False, True])
+@pytest.mark.parametrize("first, second, expected", [
+    (600_000_000_000, 600_000_000_000, 1_200_000_000_000),
+    (1e308, 10, 10),
+    (1_000_000_000_001, -10, -10),
+])
+def test_pulse_validates_accounts_before_combining_them(client, tmp_path, monkeypatch, mapped, first, second, expected):
+    day = shift(db.today(), -1)
+    folder = tmp_path / "pulse"
+    (folder / "days").mkdir(parents=True)
+    monkeypatch.setattr(config, "PULSE_DIR", folder)
+    accounts = {"shop-a": {"gbp": first}, "shop-b": {"gbp": second}}
+    if mapped:
+        for label in accounts:
+            client.post("/api/sources/revenue-map", json={"label": f"stripe:{label}", "project": "pailpal"}).raise_for_status()
+    data = {"day": day, "revenue": {"stripe": accounts}}
+    (folder / "days" / f"{day}.json").write_text(json.dumps(data))
+
+    collected = client.post("/api/collect/pulse")
+    sources = client.get("/api/sources").json()["revenue"]
+    page = client.get("/api/revenue").json()
+    overview = client.get("/api/overview").json()
+
+    assert collected.json()["ok"]
+    assert sources["total_gbp"] == page["last_30d"] == overview["revenue"]["last_30d"] == expected
+    assert sources["attributed_gbp"] == (expected if mapped else 0)
+    assert sources["unattributed_gbp"] == (0 if mapped else expected)
+    assert page["series"]["gbp"][-1] == sum(s["gbp"] for s in page["sources"]) == expected
+    if mapped:
+        assert next(p for p in page["projects"] if p["slug"] == "pailpal")["last_30d"] == expected
+        assert client.get("/api/projects/pailpal").json()["metrics"]["series"]["revenue_gbp"][-2] == expected
+
+
+@pytest.mark.parametrize("first, second, expected", [
+    (600_000_000_000, 600_000_000_000, 1_200_000_000_000),
+    (1e308, 10, 10),
+])
+def test_old_pulse_totals_can_be_recovered_from_individual_labels(client, first, second, expected):
+    day = shift(db.today(), -1)
+    labels = {"stripe:a": first, "stripe:b": second}
+    entry = {"total_gbp": first + second, "unattributed_gbp": first + second, "attributed_gbp": 0,
+             "unattributed": labels, "sources": labels}
+    sql(client, "INSERT INTO settings(key, value) VALUES('pulse_revenue', ?)", (json.dumps({day: entry}),))
+
+    sources = client.get("/api/sources").json()["revenue"]
+    page = client.get("/api/revenue").json()
+    overview = client.get("/api/overview").json()
+
+    assert sources["total_gbp"] == sources["unattributed_gbp"] == expected
+    assert page["last_30d"] == overview["revenue"]["last_30d"] == expected
+    assert sum(row["gbp"] for row in page["unattributed"]) == expected

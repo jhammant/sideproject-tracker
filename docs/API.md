@@ -24,7 +24,7 @@ running instance: every response below was copied from one (a small demo databas
   operator-only (`403` for Gaffer). Spending approvals still require `X-Owner-Key`. The operator-only routes and protected fields are listed in `app/access.py`.
   Ordinary project writes, including MCP tasks, sessions, panels, Mac sync, spend records and demand test
   edits, require an in-scope project in `auto` mode. In `propose` mode, submit a proposed action for approval.
-  Reassignment checks both projects. A protected project rejects the whole Mac sync batch. Planning deletes,
+  Reassignment checks both projects. Mac sync skips individual protected matches. Planning deletes,
   chat and manual demand collection are operator-only. Chat and both manual demand routes require
   authentication even on loopback. Scheduled demand drafting uses the same provider budget. Gaffer may add to a recorded run cost. Only the operator can correct it downward. Actions record the creating credential as `actor` (`owner` or `gaffer`).
   Historical and tokenless actions have a null actor. The SQLite `api_audit` table records the credential,
@@ -201,7 +201,7 @@ The agent catalogue excludes operator tools and calling a hidden name directly r
 | GET | `/api/demand/tests` and `/api/demand/tests/{id}` | The validation tests, each with its bar, dates, task, £25 trial (through the spend path), reviews, and `measured`: what the tracker counted for the page over the test's days (`null` when a figure was not measured, never 0) |
 | PATCH | `/api/demand/tests/{id}` | `page_url` when the page is live (its host joins the idea project, so the collectors count it; `409` for another project's host) and `started_on` (today or later; only the operator backdates) starts the clock; `bar_signup_pct`, `bar_preorders`, `price_gbp` and `days` are operator-only (`403` otherwise) |
 | POST | `/api/demand/tests/{id}/plan` | Plan the build, operator only (`403` for Gaffer), once the test passed (`409` before, or when already planned, or with no brief MVP): one build task per MVP feature on the idea project, the owner's (the first in Now), and the idea project set to `building`. `201` with the test (`build_tasks`, `planned_at`) |
-| POST | `/api/demand/tests/{id}/review` | Day 7: `visits`, `signups`, `preorders` (the measured figures when left out), `cost_gbp`, `verdict` (`build`, `kill`, `extend`) and `why`. `409` before `ends_on`, and for `build` when the bar was not met or, on the sign-up rate alone, with under 100 visitors before two extensions; `422` when a figure was neither sent nor measured. `201` |
+| POST | `/api/demand/tests/{id}/review` | Day 7 review with `visits`, `signups`, `preorders` (measured when omitted), `cost_gbp`, `verdict` (`build`, `kill`, `extend`) and `why`. Returns `201` when filed or `202` pending operator approval. See the review rules below for `409` and `422` responses. |
 | POST | `/api/demand/import` | A Keyword Planner export as JSON `{"csv": "<the file's text>", "filename"}`. `201` with what it matched |
 | GET | `/api/demand/sources` | The radar's sources: status (`connected`, `not_connected`, `failing`, `not_run`), what each last found, and the exact setup step for those not connected |
 | POST | `/api/demand/sources/{collector}/collect` | Collect one radar source now (`radar_hn`, `radar_govuk` ...), even if this week's collection is done; recorded like any collector run. `429` (with `Retry-After`) within 15 minutes of its last collection |
@@ -4140,7 +4140,10 @@ it, and the project's owner brief lists it under `session_learnings`. `needed`, 
 ### `PUT /api/sessions/live`
 
 The Mac's whole list of running item sessions (`item_open.py`: after it opens or finishes one, and every 5 minutes
-from a scheduled `item_open.py status`). It replaces the last list.
+from a scheduled `item_open.py status`). It replaces the previous list for projects the caller can update.
+Protected rows keep their original timestamps and disappear from view after 24 hours. A mixed report lists
+protected items in `dropped`. A report that explicitly targets protected items alone returns `403`.
+An empty list clears only writable sessions.
 
 ```json
 {"sessions": [{"kind": "task", "ref": 313, "status": "idle", "remote_url": "https://claude.ai/code/session_01AbCd",
@@ -4353,6 +4356,13 @@ when only the sign-up rate meets it, at least 100 visitors, until the test has b
 console, may pass it on fewer). `kill` makes the opportunity `killed` for good (the owner can reopen it); `extend` runs it
 another `days`, at most twice. The credential determines the author. In tokenless mode a claim of `owner` from outside the console is recorded as `api`. The review is written into the test (`reviews`), the opportunity (`outcome`, and `reason` and `decided_by`
 for a verdict) and a note on the idea project.
+
+For Gaffer on a `propose` project, a valid review returns `202` with `action_id` and `verdict`. The test stays
+running. The operator can approve or reject the `demand_review` action on the Gaffer page. Approval records
+the review and completes the action in the same transaction. Rejection leaves the test unchanged. Retrying the
+same proposal returns its action ID. A different proposal while one is pending returns `409`. Changing the
+test or filing a direct review supersedes the pending action. A switched-off project blocks both submission by
+Gaffer and approval of an outstanding proposal.
 
 ### `POST /api/demand/import`
 
@@ -4813,6 +4823,11 @@ attributed to hosts, a Stripe account to the project it is mapped to (`POST /api
 else is kept as unattributed. `missing` names the money and traffic sources the job has no key for; each becomes a
 `not_connected` entry. `SPEC.md` has the details.
 
+Pulse checks each amount after converting minor units. An invalid amount is skipped without dropping other
+accounts. The £1 trillion measurement limit applies to each input, so a combined daily total may exceed it.
+The tracker can recover older unattributed totals from the saved label breakdown. Recollect the original
+day files to rebuild project totals that were combined before input validation.
+
 ### `POST /api/sources/revenue-map`
 
 Count a revenue label under a project. Body: `label` (as listed in `revenue.unattributed`) and `project` (a slug,
@@ -4885,11 +4900,14 @@ Response `404`:
 
 ### `POST /api/ingest/mac`
 
-Sent by `sync/mac_sync.py`. All three lists are optional; unknown keys are ignored.
+Sent by `sync/mac_sync.py`. All lists are optional and unknown keys are ignored. The response lists protected
+matches under `skipped`, with `kind`, `key` and `project_id`. These matches leave project data, domain costs
+and inbox entries untouched. Other matches in the same request still take effect, including writable projects
+sharing a checkout with a protected project.
 
 | List | Item fields | Matched to a project when | Then |
 |---|---|---|---|
-| `repos` | `path` (required), `name`, `remote`, `last_commit`, `commits_7d`, `commits_30d`, `dirty` | `local_path` is the same place (`~/dev/x` equals `/Users/<name>/dev/x`), else `repo` is the same GitHub repo as `remote`. Every project that matches gets the numbers (two projects can share one repository); `repos.matched` still counts repos | Today's `commits` (= `commits_7d`) and `commits_30d` metrics (source `mac`); `last_commit` feeds `last_push`; an empty `local_path` / `repo` is filled in |
+| `repos` | `path` (required), `name`, `remote`, `last_commit`, `commits_7d`, `commits_30d`, `dirty` | `local_path` is the same place (`~/dev/x` equals `/Users/<name>/dev/x`), else `repo` is the same GitHub repo as `remote`. Each writable match gets the numbers. `repos.matched` counts each updated checkout once | Today's `commits` (= `commits_7d`) and `commits_30d` metrics (source `mac`); `last_commit` feeds `last_push`; an empty `local_path` / `repo` is filled in |
 | `hlsites` | `url` (required), `title`, `kind`, `listed`, `updated` | the project's `url` is the same page, or the site is at the root of one of its hosts | Nothing more |
 | `railway` | `project` (required), `services` | a project hosted on `railway` has that slug or name | Nothing more |
 
@@ -4956,6 +4974,7 @@ Response `200`:
     "matched": 1,
     "discovered": 0
   },
+  "skipped": [],
   "matched": [
     {
       "kind": "local_repo",

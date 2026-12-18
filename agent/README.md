@@ -250,7 +250,9 @@ part (it can break a tie, never outweigh a whole point of anything else).
    visitors (`build` at or over the bar, `kill` under it); fewer visitors is `extend`, but after two extensions (the
    tracker's limit) the bar decides, `build` or `kill`. Body, exactly the tracker's: `visits`, `signups`, `preorders`
    (null without a price), `cost_gbp` (null: the tracker takes the trial's actual), `verdict`, `why`, `run_id`,
-   `author: "agent"`.
+   `author: "agent"`. On the default `propose` project, the runner records a `202` response as awaiting
+   approval and includes the action ID in its report. The test stays open until the operator approves the
+   verdict on the Gaffer page or files a review directly.
 2. **Panels paid for earlier, at every pass.** A panel that was paid for but not stored on the tracker, or stored but
    not attached, is in `state/schedule.json` (`radar.pending`): its kept copy (`state/panels/`) is stored with
    `POST /api/panels` and attached, and no model is asked again. One that cannot be finished in 28 days is let go.
