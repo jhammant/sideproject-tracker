@@ -198,12 +198,17 @@ def report_live(conn: sqlite3.Connection, reported: list[dict], at: datetime | N
     item the tracker does not have (deleted since) is dropped and named in `dropped`; the last report of an item wins.
     `reported`: checked dicts of kind, ref, status, remote_url, started_at."""
     at = at or datetime.now(timezone.utc)
+    from .agent import check_write_id
+
+    for row in conn.execute("SELECT DISTINCT project_id FROM live_sessions"):
+        check_write_id(conn, row["project_id"])
     keep, dropped = {}, []
     for s in reported:
         found = item(conn, s["kind"], int(s["ref"]))
         if not found:
             dropped.append({"kind": s["kind"], "ref": int(s["ref"])})
             continue
+        check_write_id(conn, found["project_id"])
         keep[(s["kind"], int(s["ref"]))] = (found["project_id"], s)
     conn.execute("DELETE FROM live_sessions")
     for (kind, ref), (project_id, s) in keep.items():
@@ -311,6 +316,8 @@ def record(conn: sqlite3.Connection, values: dict, at: datetime | None = None) -
     found = item(conn, kind, ref)
     if not found:
         raise Invalid(f"ref: no {kind} with the id {ref}")
+    from .agent import check_write_id
+    check_write_id(conn, found["project_id"])
     row = {"kind": kind, "ref": ref, "project_id": found["project_id"], "event": values["event"], "at": text(at),
            "where": values.get("where") or "", "needed": "", "outcome": "", "minutes": None,
            "note": values.get("note") or "", "fix": "", "learning_task_id": None}

@@ -7,20 +7,22 @@ credit or rate-limited, or answers with an error is skipped for the rest of the 
 on from the same point, with the look-ups already made.
 
 The model is given no data up front. It asks for what it needs through the read-only tools in `chat_tools`
-(at most MAX_ROUNDS rounds, a bounded amount of text, and SOFT_SECONDS of time), and a provider without tool calling gets one compact block instead. Nothing in this
-module writes to the database: the tools run on a connection opened with `PRAGMA query_only = ON`.
+(at most MAX_ROUNDS rounds, a bounded amount of text, and SOFT_SECONDS of time), and a provider without tool calling gets one compact block instead. The tools
+use `PRAGMA query_only = ON`. Provider reservations and token counts use a separate connection.
 """
 import json
 import logging
 import re
 import time
 from dataclasses import dataclass, field
+from decimal import Decimal
 from urllib.parse import urlsplit
 
 import httpx
 
-from .. import config, db
+from .. import access, config, db
 from . import chat_tools, revenue
+from .agent import week_start
 
 log = logging.getLogger("sideprojects.chat")
 
@@ -264,8 +266,61 @@ STATUS_REASONS = {401: ("auth", "the key was refused"), 403: ("auth", "access wa
                   402: ("payment", "out of credit"), 429: ("rate_limit", "rate limited or out of quota")}
 
 
+def _microusd(name: str) -> int:
+    """Parse exact USD to SQLite integer millionths. Missing or invalid settings disable calls."""
+    value = config.env(name).strip()
+    if not re.fullmatch(r"[0-9]{1,13}(?:\.[0-9]{1,6})?", value):
+        return 0
+    amount = int(Decimal(value) * 1_000_000)
+    return amount if amount < 2**63 else 0
+
+
+def provider_budget(conn) -> dict:
+    weekly = _microusd("SP_CHAT_WEEKLY_USD")
+    per_call = _microusd("SP_CHAT_MAX_CALL_USD")
+    since = week_start(db.today())
+    used = conn.execute("SELECT COALESCE(SUM(reserved_microusd), 0) FROM chat_provider_calls "
+                        "WHERE started_at >= ?", (since,)).fetchone()[0]
+    why = ""
+    if not config.ACCESS_TOKEN or access.actor.get() == "gaffer":
+        why = "model access requires the operator credential (SP_ACCESS_TOKEN)"
+    elif not weekly or not per_call:
+        why = "set positive SP_CHAT_WEEKLY_USD and SP_CHAT_MAX_CALL_USD amounts"
+    elif used + per_call > weekly:
+        why = "the remaining weekly chat and demand budget cannot cover another request"
+    return {"week_from": since, "weekly_usd": weekly / 1_000_000, "reserved_usd": used / 1_000_000,
+            "per_call_microusd": per_call, "allowed": not why, "why": why}
+
+
+def _reserve(provider: Provider) -> int:
+    """Commit before sending, independently of the conversation or collector transaction.
+
+    No provider-independent billing data is available. Count the full upper bound even on timeouts,
+    invalid replies and crashes. Every tool round and fallback makes its own reservation.
+    """
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        budget = provider_budget(conn)
+        if not budget["allowed"]:
+            raise NotConfigured(budget["why"])
+        return conn.execute("INSERT INTO chat_provider_calls(started_at, provider, model, reserved_microusd) "
+                            "VALUES(?, ?, ?, ?)", (db.now(), provider.name, provider.model,
+                                                    budget["per_call_microusd"])).lastrowid
+
+
+def _record_usage(call_id: int, usage: dict) -> None:
+    def count(name, alternate):
+        value = usage.get(name, usage.get(alternate))
+        return value if type(value) is int and 0 <= value < 2**63 else None
+
+    with db.session() as conn:
+        conn.execute("UPDATE chat_provider_calls SET input_tokens=?, output_tokens=? WHERE id=?",
+                     (count("input_tokens", "prompt_tokens"), count("output_tokens", "completion_tokens"), call_id))
+
+
 def _post(provider: Provider, url: str, headers: dict, body: dict, secrets: tuple) -> dict:
     """POST one request and return the JSON it answered with. Every way it can go wrong is a ProviderFailed."""
+    call_id = _reserve(provider)
     timeout = httpx.Timeout(provider.timeout, connect=min(provider.timeout, 10.0))
     try:
         with httpx.Client(transport=_transport, timeout=timeout, follow_redirects=False,
@@ -292,6 +347,8 @@ def _post(provider: Provider, url: str, headers: dict, body: dict, secrets: tupl
         raise ProviderFailed("response", "answered with something that is not JSON") from None
     if not isinstance(data, dict):
         raise ProviderFailed("response", "answered with an unexpected shape")
+    if isinstance(data.get("usage"), dict):
+        _record_usage(call_id, data["usage"])
     return data
 
 

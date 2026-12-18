@@ -3,7 +3,7 @@ import math
 import re
 import sqlite3
 
-from .. import config, db
+from .. import access, config, db
 from . import catalogue, growth, identity, portfolio as portfolio_logic, sessions
 
 # What each status may move to through PATCH. Approving and rejecting have their own endpoints.
@@ -127,7 +127,7 @@ def budget(conn: sqlite3.Connection, today: str | None = None) -> dict:
 
     saved = get_setting(conn, "agent_budget", {})
     valid = isinstance(saved, dict) and all(
-        value is None or type(value) in (int, float) and math.isfinite(value) and value > 0
+        value is None or type(value) in (int, float) and 0 < value <= 100_000
         for value in (saved.get("weekly_usd"), saved.get("per_run_usd")))
     weekly = saved.get("weekly_usd") if valid else None
     per_run = saved.get("per_run_usd") if valid else None
@@ -140,7 +140,12 @@ def budget(conn: sqlite3.Connection, today: str | None = None) -> dict:
     held = conn.execute("SELECT COALESCE(SUM(estimate_usd),0) FROM agent_calls WHERE settled_at IS NULL").fetchone()[0]
     remaining = None if weekly is None else max(0.0, round(weekly - spent - held, 6))
     why = ""
-    if not valid:
+    if not math.isfinite(spent) or not math.isfinite(held):
+        why = "recorded model charges or reservations overflowed"
+        remaining = 0.0
+        spent = spent if math.isfinite(spent) else None
+        held = held if math.isfinite(held) else None
+    elif not valid:
         why = "budget policy is unreadable"
     elif weekly is None and per_run is None:
         why = "set a budget on the Gaffer page"
@@ -148,7 +153,7 @@ def budget(conn: sqlite3.Connection, today: str | None = None) -> dict:
         why = f"this week's budget of ${weekly:,.2f} is spent or held (${spent:,.2f} spent, ${held:,.2f} held)"
     return {"weekly_usd": weekly, "per_run_usd": per_run, "week_from": since, "spent_week_usd": spent,
             "runs_week": found["runs"], "turns_week": found["turns"], "unpriced_runs": found["unpriced"] or 0,
-            "remaining_usd": remaining, "held_usd": round(held, 6), "allowed": not why, "why": why,
+            "remaining_usd": remaining, "held_usd": round(held, 6) if held is not None else None, "allowed": not why, "why": why,
             "allow_unpriced": get_setting(conn, "agent_allow_unpriced", False) is True}
 
 
@@ -207,11 +212,18 @@ def check_scope(conn: sqlite3.Connection, project: dict | None, author: str) -> 
                            f"one-off or affiliate). {config.OWNER_REF} can widen the scope on the Agent page")
 
 
-def check_write(conn: sqlite3.Connection, project: dict | None, author: str) -> None:
+def check_write_id(conn: sqlite3.Connection, project_id: int | None) -> None:
+    if project_id is not None and access.actor.get() == "gaffer":
+        check_write(conn, db.row(conn, "SELECT * FROM projects WHERE id = ?", (project_id,)))
+
+
+def check_write(conn: sqlite3.Connection, project: dict | None) -> None:
     """Apply the current project mode and scope to every ordinary agent write."""
-    if author != "agent" or project is None:
+    if access.actor.get() != "gaffer" or project is None:
         return
-    check_scope(conn, project, author)
+    check_scope(conn, project, "agent")
+    if project["agent_mode"] == "propose":
+        raise Refused(403, "this project requires approval: submit a proposed action instead")
     if project["agent_mode"] == "off":
         raise Refused(403, "the agent is switched off for this project (agent_mode is 'off')")
 

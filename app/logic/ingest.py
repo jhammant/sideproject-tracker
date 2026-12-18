@@ -7,6 +7,7 @@ import re
 import sqlite3
 
 from .. import db
+from .agent import check_write_id
 from .util import clean_host, clean_path, clean_url, get_setting, repo_key, repo_matches, set_setting
 
 
@@ -76,6 +77,7 @@ def ingest_domains(conn: sqlite3.Connection, domains: list[dict], hosts: dict) -
         # a row typed in before the sync knew about domains ("pailpal.example domain, Route53 ...") is the same cost
         found = db.row(conn, "SELECT * FROM costs WHERE item = ? COLLATE NOCASE OR lower(item) LIKE ? ORDER BY id LIMIT 1",
                        (item, domain + " domain%"))
+        check_write_id(conn, found["project_id"] if found else project_id)
         if not found:
             conn.execute("INSERT INTO costs(project_id, item, amount_gbp, period, renews_on, note) VALUES(?,?,?,?,?,?)",
                          (project_id, item, entry.get("renew_gbp") or 0, "year", entry.get("expires"), note))
@@ -105,6 +107,7 @@ def ingest_mac(conn: sqlite3.Connection, payload: dict, today: str | None = None
         if count:
             counts[group]["matched" if project else "discovered"] += 1
         if project:
+            check_write_id(conn, project["id"])
             matched.append({"kind": kind, "key": key, "project": project["slug"]})
             conn.execute("UPDATE discovered SET state = 'assigned', project_id = ? WHERE kind = ? AND key = ? "
                          "AND state = 'new'", (project["id"], kind, key))

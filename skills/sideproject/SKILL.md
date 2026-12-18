@@ -20,7 +20,8 @@ python3 $SP here            # start here, every time
 the tracker. Skip everything else and follow "Work one item with the owner" below.
 
 The site answers only at home or on the VPN. Away from both, reads fail with a plain message and writes are
-queued in `~/.sideprojects/queue.jsonl`; the next `sp` command that reaches the site sends them. Tell the owner when
+queued in `~/.sideprojects/queue.jsonl`. The next `sp` command retries them in order. A timeout, HTTP 408, 429
+or 5xx pauses the queue and new writes wait behind it. Tell the owner when
 something was queued rather than sent.
 
 ## What counts as a side project

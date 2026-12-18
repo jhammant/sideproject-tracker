@@ -114,7 +114,7 @@ def flush(quiet: bool = True) -> int:
             left = lines[n:]
             break
         except Refused as e:
-            if 500 <= e.status <= 599:
+            if e.status in (408, 429) or 500 <= e.status <= 599:
                 left = lines[n:]
                 print(f"queued change temporarily failed and is still queued: {item['method']} {item['path']} -> {e}",
                       file=sys.stderr)
@@ -132,6 +132,8 @@ def flush(quiet: bool = True) -> int:
 def write(method: str, path: str, body: dict | None, what: str):
     """A write that survives being away from home: queued when the site cannot be reached."""
     try:
+        if QUEUE.exists():
+            raise Unreachable("an earlier change is still queued")
         return call(method, path, body)
     except Unreachable as e:
         QUEUE.parent.mkdir(parents=True, exist_ok=True)

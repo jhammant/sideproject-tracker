@@ -7,7 +7,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent / "fixtures"))
 
 import httpx  # noqa: E402
 import pytest  # noqa: E402
-from collectors_support import html, no_network, redirect, serve  # noqa: E402,F401
+from collectors_support import REAL_CERT_EXPIRES_AT, html, no_network, redirect, serve  # noqa: E402,F401
 
 from app import config  # noqa: E402
 from app.collectors import net  # noqa: E402
@@ -229,3 +229,21 @@ def test_text_uses_the_declared_charset_and_survives_a_bogus_one():
 
     assert latin.text() == "café"
     assert bogus.text() == "café"
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_certificate_lookup_failure_never_connects_by_hostname(monkeypatch, empty):
+    attempts = []
+
+    def resolve(host):
+        if empty:
+            return []
+        raise OSError("lookup failed")
+
+    monkeypatch.setattr(net, "_resolver", resolve)
+    monkeypatch.setattr(net.socket, "create_connection", lambda *args, **kwargs: attempts.append(args))
+
+    expires = REAL_CERT_EXPIRES_AT("gone.example.com")
+
+    assert expires is None
+    assert attempts == []

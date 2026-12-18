@@ -26,6 +26,7 @@
 """
 import difflib
 import importlib
+import math
 import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -270,7 +271,12 @@ def budget(conn: sqlite3.Connection, project_id: int, stage: int, today: str | N
     held = round(held, 6)
     remaining = round(max(0.0, weekly - spent - held), 6)
     allowed = remaining > 0
-    if allowed:
+    if not math.isfinite(spent) or not math.isfinite(held):
+        why = "recorded owner charges or reservations overflowed"
+        spent = spent if math.isfinite(spent) else None
+        held = held if math.isfinite(held) else None
+        remaining, allowed = 0.0, False
+    elif allowed:
         why = ""
     elif spent >= weekly:
         why = f"this week's owner budget of ${weekly:,.2f} (stage {stage}) is spent (${spent:,.2f} since {since})"
@@ -293,6 +299,8 @@ def check_run(conn: sqlite3.Connection, project: dict, today: str | None = None)
                            f"(PATCH /api/projects/{project['slug']}/owner with owner_enabled true, then their approval)")
     spend = budget(conn, project["id"], owner["stage"], today)
     if not spend["allowed"]:
+        if spend["spent_week_usd"] is None or spend["held_usd"] is None:
+            raise Refused(409, spend["why"])
         then = "It resets on Monday" if spend["spent_week_usd"] >= spend["weekly_usd"] else "Try again when it has finished"
         raise Refused(409, f"no run started for {project['name']}: {spend['why']}. {then}")
 

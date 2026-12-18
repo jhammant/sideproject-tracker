@@ -244,6 +244,15 @@ CREATE TABLE IF NOT EXISTS agent_calls (
 CREATE INDEX IF NOT EXISTS agent_calls_run ON agent_calls(run_id);
 CREATE INDEX IF NOT EXISTS agent_calls_pending ON agent_calls(settled_at) WHERE settled_at IS NULL;
 
+-- Ask and demand share this ledger. Reserve the configured worst case before each provider request.
+CREATE TABLE IF NOT EXISTS chat_provider_calls (
+  id INTEGER PRIMARY KEY, started_at TEXT NOT NULL,
+  provider TEXT NOT NULL, model TEXT NOT NULL,
+  reserved_microusd INTEGER NOT NULL CHECK (reserved_microusd > 0),
+  input_tokens INTEGER, output_tokens INTEGER
+);
+CREATE INDEX IF NOT EXISTS chat_provider_calls_started ON chat_provider_calls(started_at);
+
 CREATE TABLE IF NOT EXISTS actions (
   id INTEGER PRIMARY KEY,
   run_id INTEGER REFERENCES agent_runs(id) ON DELETE SET NULL,

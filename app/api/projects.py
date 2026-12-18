@@ -33,6 +33,7 @@ def list_projects(status: schemas.Status | None = None, kind: schemas.Kind | Non
 @router.post("/projects", status_code=201)
 def create_project(body: schemas.ProjectCreate, conn=Conn):
     project = project_logic.create(conn, body.model_dump(exclude={"hosts"}), body.hosts)
+    agent.check_write(conn, project)
     return portfolio.project_with_hosts(conn, project)
 
 

@@ -12,21 +12,22 @@ SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 METRIC_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 MAX_VALUE = 1_000_000_000_000
+MEASUREMENT_RANGE_SQL = f"BETWEEN -{MAX_VALUE} AND {MAX_VALUE}"
 
 
 def valid_number(value) -> bool:
     """A finite measurement within the same generous bound as the API, excluding booleans and invalid old rows."""
-    return type(value) in (int, float) and math.isfinite(value) and abs(value) <= MAX_VALUE
+    return type(value) in (int, float) and -MAX_VALUE <= value <= MAX_VALUE
 
 
 def sum_numbers(values) -> float | None:
-    """Sum valid stored numbers without allowing invalid input or floating-point overflow into a response."""
-    found = [value for value in values if valid_number(value)]
+    """Sum already validated measurements or subtotals. The measurement ceiling does not apply to totals."""
+    found = [value for value in values if value is not None]
     if not found:
         return None
     try:
         total = math.fsum(found)
-    except OverflowError:
+    except (OverflowError, ValueError):
         return None
     return total if math.isfinite(total) else None
 

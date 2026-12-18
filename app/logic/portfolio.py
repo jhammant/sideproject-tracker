@@ -11,12 +11,13 @@ project that was already measured when the earlier week began. Anything else giv
 rather than a surge or a crash that is really a gap in the data.
 """
 import json
+import math
 import re
 import sqlite3
 
 from .. import db
 from . import attention, catalogue, health
-from .util import days_between, get_setting, pct_change, repo_key, shift, span, sum_numbers, tidy, valid_number
+from .util import MEASUREMENT_RANGE_SQL, days_between, get_setting, pct_change, repo_key, shift, span, sum_numbers, tidy, valid_number
 
 HOST_SUMMED = ("visitors", "views", "errors", "callers", "calls")
 HOST_AVERAGED = ("uptime_pct", "response_ms")
@@ -110,10 +111,11 @@ def traffic_by_project(conn: sqlite3.Connection, start: str, end: str) -> dict:
         FROM host_metrics hm
         JOIN project_hosts ph ON ph.host = hm.host {ONE_SOURCE_SQL}
         WHERE hm.metric IN ('visitors', 'views') AND hm.day BETWEEN :start AND :end AND {ONE_SOURCE_WHERE}
+          AND hm.value {MEASUREMENT_RANGE_SQL}
         GROUP BY ph.project_id, hm.metric, hm.day""", {"start": start, "end": end, "recent": start})
     out: dict = {}
     for r in found:
-        if valid_number(r["value"]):
+        if math.isfinite(r["value"]):
             out.setdefault(r["project_id"], {}).setdefault(r["metric"], {})[r["day"]] = r["value"]
     return out
 
@@ -172,18 +174,19 @@ def compare_weeks(visitors: dict, week: list[str], previous_week: list[str], sou
 
 
 def project_metric_sums(conn: sqlite3.Connection, metric: str, start: str, end: str) -> dict:
-    found = db.rows(conn, """
+    found = db.rows(conn, f"""
         SELECT project_id, SUM(value) AS value FROM project_metrics
-        WHERE metric = ? AND day BETWEEN ? AND ? GROUP BY project_id""", (metric, start, end))
-    return {r["project_id"]: r["value"] for r in found if valid_number(r["value"])}
+        WHERE metric = ? AND day BETWEEN ? AND ? AND value {MEASUREMENT_RANGE_SQL}
+        GROUP BY project_id""", (metric, start, end))
+    return {r["project_id"]: r["value"] for r in found if math.isfinite(r["value"])}
 
 
 def latest_project_metrics(conn: sqlite3.Connection, on_or_before: str = "9999-12-31") -> dict:
     """project id -> metric -> {"value", "day"} for the newest point of each metric."""
-    found = db.rows(conn, """
+    found = db.rows(conn, f"""
         SELECT pm.project_id, pm.metric, pm.value, pm.day
         FROM project_metrics pm
-        JOIN (SELECT project_id, metric, MAX(day) AS day FROM project_metrics WHERE day <= ?
+        JOIN (SELECT project_id, metric, MAX(day) AS day FROM project_metrics WHERE day <= ? AND value {MEASUREMENT_RANGE_SQL}
               GROUP BY project_id, metric) newest
           ON newest.project_id = pm.project_id AND newest.metric = pm.metric AND newest.day = pm.day""",
                     (on_or_before,))
@@ -236,6 +239,8 @@ def all_costs(conn: sqlite3.Connection) -> list[dict]:
         SELECT c.*, p.slug AS project, p.name AS project_name
         FROM costs c LEFT JOIN projects p ON p.id = c.project_id ORDER BY c.item COLLATE NOCASE, c.id""")
     for cost in found:
+        if not valid_number(cost["amount_gbp"]) or cost["amount_gbp"] < 0:
+            cost["amount_gbp"] = None
         cost["monthly_gbp"] = monthly_gbp(cost)
     return found
 
@@ -564,6 +569,8 @@ def metric_series(conn: sqlite3.Connection, project_id: int, days: int, today: s
     by_host: dict = {}
     sources: dict = {}
     for r in host_rows:
+        if not valid_number(r["value"]):
+            continue
         at = index[r["day"]]
         by_host.setdefault(r["host"], {}).setdefault(r["metric"], blank())[at] = r["value"]
         total = series.setdefault(r["metric"], blank())
@@ -575,6 +582,8 @@ def metric_series(conn: sqlite3.Connection, project_id: int, days: int, today: s
         if metric in series:
             series[metric] = [None if v is None else round(v / n, 2) for v, n in zip(series[metric], counts[metric])]
     for r in own_rows:
+        if not valid_number(r["value"]):
+            continue
         series.setdefault(r["metric"], blank())[index[r["day"]]] = r["value"]
         sources[r["metric"]] = r["source"]
 

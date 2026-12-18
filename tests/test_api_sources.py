@@ -1,4 +1,5 @@
 """Sources and collectors (faked: no real collector runs here), the Mac ingest, and static file serving."""
+import json
 import sys
 import types
 from pathlib import Path
@@ -13,7 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app import config, db  # noqa: E402
 from app.api import sources as sources_api  # noqa: E402
-from app.logic.util import get_setting  # noqa: E402
+from app.logic.util import get_setting, shift  # noqa: E402
 
 
 def test_unattributed_revenue_copy_matches_the_portfolio_total():
@@ -326,3 +327,21 @@ def test_no_index_yet_is_a_plain_404(empty):
 
     assert response.status_code == 404
     assert response.json() == {"detail": "static/index.html does not exist yet"}
+
+
+def test_unattributed_pulse_figures_use_the_same_completed_days_as_revenue(client, tmp_path, monkeypatch):
+    folder = tmp_path / "pulse"
+    (folder / "days").mkdir(parents=True)
+    monkeypatch.setattr(config, "PULSE_DIR", folder)
+    for offset, gbp in [(-31, 4), (-30, 2), (-1, 10), (0, 7)]:
+        day = shift(db.today(), offset)
+        data = {"day": day, "sites": {}, "revenue": {"stripe": {"shop": {"gbp": gbp}}}}
+        (folder / "days" / f"{day}.json").write_text(json.dumps(data))
+    assert client.post("/api/collect/pulse").json()["ok"]
+
+    loose = client.get("/api/sources").json()["revenue"]
+    revenue = client.get("/api/revenue").json()
+    overview = client.get("/api/overview").json()
+
+    assert loose["unattributed_gbp"] == revenue["last_30d"] == overview["revenue"]["last_30d"] == 12
+    assert loose["unattributed"][0]["days"] == 2

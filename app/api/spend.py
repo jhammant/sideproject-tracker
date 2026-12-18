@@ -187,10 +187,12 @@ def settled(conn, background: BackgroundTasks, writing: bool = True) -> None:
         background.add_task(notify.post, text)
 
 
-def item_or_404(conn, item_id: int) -> dict:
+def item_or_404(conn, item_id: int, *, write: bool = False) -> dict:
     found = spend.item(conn, item_id)
     if not found:
         raise HTTPException(404, f"no spend item with the id {item_id}")
+    if write:
+        agent.check_write_id(conn, found["project_id"])
     return found
 
 
@@ -351,7 +353,7 @@ def propose(slug: str, body: Proposal, background: BackgroundTasks, conn=Conn):
 @router.post("/spend/{item_id}/actual")
 def record_actual(item_id: int, body: Actual, background: BackgroundTasks, conn=Conn):
     """The total spent on the item so far. More than the owner approved freezes the project."""
-    item_or_404(conn, item_id)
+    item_or_404(conn, item_id, write=True)
     check_run(conn, body.run_id)
     settled(conn, background)
     for text in spend.record_actual(conn, spend.item(conn, item_id), body.actual_gbp, body.evidence,
@@ -363,7 +365,7 @@ def record_actual(item_id: int, body: Actual, background: BackgroundTasks, conn=
 @router.post("/spend/{item_id}/log", status_code=201)
 def log_entry(item_id: int, body: LogEntry, background: BackgroundTasks, conn=Conn):
     """A management change within what the owner approved (409 beyond it), or a daily reading."""
-    item_or_404(conn, item_id)
+    item_or_404(conn, item_id, write=True)
     check_run(conn, body.run_id)
     settled(conn, background)
     entry, task = spend_trials.log_entry(conn, spend.item(conn, item_id), body.model_dump())
@@ -373,7 +375,7 @@ def log_entry(item_id: int, body: LogEntry, background: BackgroundTasks, conn=Co
 @router.post("/spend/{item_id}/review", status_code=201)
 def review(item_id: int, body: Review, background: BackgroundTasks, conn=Conn):
     """Close a trial that ran (on its last day, or once stopped) with its review."""
-    item_or_404(conn, item_id)
+    item_or_404(conn, item_id, write=True)
     check_run(conn, body.run_id)
     settled(conn, background)
     _, experiment, text = spend_trials.review(conn, spend.item(conn, item_id), body.model_dump())
@@ -393,8 +395,8 @@ def pause(item_id: int, background: BackgroundTasks, body: Note | None = None, c
 
 @router.post("/spend/{item_id}/stop")
 def stop(item_id: int, background: BackgroundTasks, body: Note | None = None, conn=Conn):
-    """Anyone, any time. Stopped is final: a new start is a new proposal."""
-    item_or_404(conn, item_id)
+    """Stopped is final. A new start is a new proposal."""
+    item_or_404(conn, item_id, write=True)
     settled(conn, background)
     spend.stop(conn, spend.item(conn, item_id), body.note if body else "", body.author if body else access.domain_author("agent"),
                body.run_id if body else None)

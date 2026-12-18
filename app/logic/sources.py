@@ -3,7 +3,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from .. import config, db
-from .util import days_between, get_setting, set_setting, shift
+from .util import days_between, get_setting, set_setting, shift, valid_number
 
 # Minutes between runs, from the spec. A collector that is not listed here has no known schedule.
 EVERY_MINUTES = {"pulse": 30, "loom": 30, "probe": 5, "audit": 24 * 60, "github": 6 * 60, "posthog": 6 * 60}
@@ -151,22 +151,28 @@ def mac_sync(conn: sqlite3.Connection, today: str | None = None) -> dict:
 def revenue(conn: sqlite3.Connection, today: str | None = None) -> dict:
     """Money the pulse collector read in the last 30 days but could not put on a project, and takings in other
     currencies (never converted). `map` is label -> project slug: what the collector uses on its next run."""
-    since = shift(today or db.today(), -REVENUE_DAYS)
+    today = today or db.today()
+    since = shift(today, -REVENUE_DAYS)
     days = get_setting(conn, "pulse_revenue", {}) or {}
     loose: dict = {}
     other: dict = {}
     total = attributed = 0.0
     for day, entry in days.items() if isinstance(days, dict) else []:
-        if day < since or not isinstance(entry, dict):
+        if not since <= day < today or not isinstance(entry, dict):
             continue
-        total += entry.get("total_gbp") or 0
-        attributed += entry.get("attributed_gbp") or 0
+        if valid_number(entry.get("total_gbp")):
+            total += entry["total_gbp"]
+        if valid_number(entry.get("attributed_gbp")):
+            attributed += entry["attributed_gbp"]
         for label, amount in (entry.get("unattributed") or {}).items():
+            if not valid_number(amount):
+                continue
             found = loose.setdefault(label, {"label": label, "gbp": 0.0, "days": 0})
             found["gbp"] = round(found["gbp"] + (amount or 0), 2)
             found["days"] += 1
         for currency, amount in (entry.get("other_currencies") or {}).items():
-            other[currency] = round(other.get(currency, 0.0) + (amount or 0), 2)
+            if valid_number(amount):
+                other[currency] = round(other.get(currency, 0.0) + amount, 2)
     mapped = get_setting(conn, "pulse_revenue_map", {}) or {}
     return {"days": REVENUE_DAYS, "total_gbp": round(total, 2), "attributed_gbp": round(attributed, 2),
             "unattributed_gbp": round(sum(e["gbp"] for e in loose.values()), 2),
@@ -178,6 +184,10 @@ def map_revenue(conn: sqlite3.Connection, label: str, slug: str | None) -> dict:
     """Send a revenue label (a Stripe account, an ad host) to a project, or stop doing so with slug None."""
     mapped = get_setting(conn, "pulse_revenue_map", {}) or {}
     mapped = dict(mapped) if isinstance(mapped, dict) else {}
+    previous = mapped.get(label)
+    if previous and previous != slug:
+        from .agent import check_write
+        check_write(conn, db.row(conn, "SELECT * FROM projects WHERE slug = ?", (previous,)))
     if slug:
         mapped[label] = slug
     else:

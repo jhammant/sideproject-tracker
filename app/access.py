@@ -14,10 +14,15 @@ from . import config
 # Also available to action writers called several layers below the HTTP handler.
 actor = ContextVar("credential_actor", default=None)
 
+
+def model_route(route: tuple[str, str], path_params) -> bool:
+    return (route in {("POST", "/api/chat"), ("POST", "/api/demand/refresh")}
+            or (route == ("POST", "/api/collect/{name}") and (path_params or {}).get("name") == "demand"))
+
+
 # FastAPI's matched route template, never a test against the caller's raw URL.
 OWNER_ROUTES = {
     ("POST", "/api/agent/unpriced-engines"),
-    ("POST", "/api/chat"), ("POST", "/api/demand/refresh"),
     ("POST", "/api/agent/budget"), ("POST", "/api/agent/state"), ("POST", "/api/agent/scope"),
     ("PATCH", "/api/projects/{slug}/owner"), ("DELETE", "/api/projects/{slug}"),
     ("POST", "/api/actions/{action_id}/approve"), ("POST", "/api/actions/{action_id}/reject"),
@@ -38,15 +43,15 @@ OWNER_FIELDS = {
 
 
 def requires_operator(route: tuple[str, str], fields=(), path_params=None) -> bool:
-    return (route in OWNER_ROUTES
+    return (model_route(route, path_params) or route in OWNER_ROUTES
             or bool(OWNER_FIELDS.get(route, set()).intersection(fields))
             or (route == ("POST", "/api/collect/{name}") and (path_params or {}).get("name") == "stage"))
 
 
 async def enforce_authority(request: Request) -> None:
-    if actor.get() != "gaffer":
-        return
     route = request.method, request.scope["route"].path
+    if actor.get() == "owner" or (actor.get() is None and not model_route(route, request.path_params)):
+        return
     body = await request.json() if route in OWNER_FIELDS and await request.body() else {}
     if requires_operator(route, body if isinstance(body, dict) else (), request.path_params):
         raise HTTPException(403, "this operation requires the operator credential (SP_ACCESS_TOKEN)")
@@ -75,7 +80,9 @@ def validate_bind(host: str | None) -> None:
 
 
 def allowed_host(host: str) -> bool:
-    """Only loopback names and the configured console host may address the tracker."""
+    """Internal worker addresses require authentication even on a loopback bind."""
+    if config.ACCESS_TOKEN and host.strip().lower() in config.INTERNAL_HOSTS:
+        return True
     try:
         hostname = urlsplit(f"//{host.strip()}").hostname
         configured = urlsplit(config.SITE_URL).hostname

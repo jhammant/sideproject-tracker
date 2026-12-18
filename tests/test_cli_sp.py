@@ -203,7 +203,8 @@ def test_a_queued_host_removal_does_not_claim_it_happened(sp, monkeypatch, capsy
     assert '"method": "DELETE"' in sp.QUEUE.read_text()
 
 
-def test_flush_keeps_a_server_failure_and_everything_behind_it(sp, monkeypatch, capsys):
+@pytest.mark.parametrize("status", [408, 429, 500, 503])
+def test_flush_keeps_a_temporary_failure_and_everything_behind_it(sp, monkeypatch, capsys, status):
     # Arrange
     entries = [
         {"method": "POST", "path": "/api/tasks", "body": {"title": "done"}},
@@ -211,7 +212,7 @@ def test_flush_keeps_a_server_failure_and_everything_behind_it(sp, monkeypatch, 
         {"method": "POST", "path": "/api/goals", "body": {"title": "later"}},
     ]
     sp.QUEUE.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
-    fake = tracker(sp, monkeypatch, {("POST", "/api/tasks"): {}, ("POST", "/api/notes"): sp.Refused(500, "temporary"),
+    fake = tracker(sp, monkeypatch, {("POST", "/api/tasks"): {}, ("POST", "/api/notes"): sp.Refused(status, "temporary"),
                                      ("POST", "/api/goals"): {}})
 
     # Act
@@ -674,3 +675,17 @@ def test_the_charter_template_has_the_nine_headings_in_order():
 
     # Assert
     assert found == list(HEADINGS)
+
+
+def test_new_write_waits_for_earlier_queued_rename(sp, monkeypatch):
+    path = "/api/projects/shipit"
+    queued = {"method": "PATCH", "path": path, "body": {"name": "first"}}
+    sp.QUEUE.write_text(json.dumps(queued) + "\n")
+    fake = tracker(sp, monkeypatch, {("PATCH", path): sp.Refused(503, "temporary")})
+
+    sp.main(["set", "shipit", "name=second"])
+    fake.routes[("PATCH", path)] = {}
+    sp.main(["flush"])
+
+    assert fake.sent("PATCH", path) == [{"name": "first"}, {"name": "first"}, {"name": "second"}]
+    assert not sp.QUEUE.exists()

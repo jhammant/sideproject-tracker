@@ -29,7 +29,7 @@ import sqlite3
 import statistics
 
 from .. import db
-from .agent import Refused
+from .agent import Refused, check_write, check_write_id
 from .util import insert, update
 
 SUBJECT = re.compile(r"^(spend|forecast|decision|demand):[A-Za-z0-9_.:-]{1,120}$")
@@ -226,7 +226,10 @@ def store(conn: sqlite3.Connection, body: dict) -> dict:
     if problems:
         raise Invalid(problems)
     views = [v for v in views if v]
-    project = project or subject_project(conn, subject)
+    inferred = subject_project(conn, subject)
+    check_write(conn, inferred)
+    check_write(conn, project)
+    project = project or inferred
     cost = body.get("cost_usd")
     if not number(cost):
         priced = [v["cost_usd"] for v in views if v["cost_usd"] is not None]
@@ -244,8 +247,16 @@ def store(conn: sqlite3.Connection, body: dict) -> dict:
     return panel(conn, panel_id)
 
 
+def check_panel_write(conn: sqlite3.Connection, found: dict) -> None:
+    check_write_id(conn, found["project_id"])
+    check_write(conn, subject_project(conn, found["subject"]))
+    if found["item_id"]:
+        check_write(conn, subject_project(conn, f"spend:{found['item_id']}"))
+
+
 def attach(conn: sqlite3.Connection, panel_id: int, item_id: int) -> None:
     """A spend proposal rests on this panel: it can be found under spend:<item id> from now on."""
+    check_panel_write(conn, row(conn, panel_id))
     update(conn, "panels", panel_id, {"item_id": item_id})
 
 
@@ -403,6 +414,7 @@ def score(conn: sqlite3.Connection, panel_id: int, actuals: dict, evidence: str 
     """POST /api/panels/{id}/score: what happened, per line. Merged with earlier actuals (the newest figure for a
     line wins); every view is scored again. Lines the panel does not have are listed in `unknown_lines`."""
     found = row(conn, panel_id)
+    check_panel_write(conn, found)
     combined = loaded(found["combined"], {})
     problems, known, unknown = [], {}, []
     if not isinstance(actuals, dict) or not actuals:

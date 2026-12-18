@@ -345,7 +345,7 @@ class CallReservation(Body):
 
 
 class CallSettlement(Body):
-    cost_usd: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None
+    cost_usd: Annotated[float, Field(ge=0, le=100_000, allow_inf_nan=False)] | None
 
 
 class SkippedRun(Body):

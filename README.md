@@ -11,7 +11,7 @@ until you enable scheduling with `SP_COLLECT=1`. Gaffer runs separately and uses
 
 > **Local and remote access.** `make run` listens on `127.0.0.1:8765` and works without a token. Any
 > non-loopback bind requires `SP_ACCESS_TOKEN` at startup. Requests must use a loopback `Host` or the host in
-> `SP_SITE_URL`, which blocks DNS-rebinding requests for other hostnames. Set `SP_REQUIRE_TOKEN=1` behind a reverse
+> `SP_SITE_URL`. Authenticated installs also accept the worker addresses in `SP_INTERNAL_HOSTS`. Set `SP_REQUIRE_TOKEN=1` behind a reverse
 > proxy or tunnel, even on loopback. On a network, use HTTPS or a private encrypted connection.
 
 The operator signs in with any browser username and the access token as the password, or uses it as a Bearer
@@ -213,6 +213,20 @@ and enter a weekly or per-run USD amount. It also skips work when it cannot read
 run, Claude Code first, then Codex, Kimi or DeepSeek when that cannot run. You schedule it (`agent/schedule.sh`
 prints cron lines).
 
+## Chat and demand drafting
+
+Manual chat and demand requests require the operator token, even on loopback. Model calls stay off until
+you set `SP_ACCESS_TOKEN`, `SP_CHAT_PROVIDERS`, `SP_CHAT_WEEKLY_USD` and `SP_CHAT_MAX_CALL_USD`.
+The two amounts are positive USD amounts with up to six decimal places. This budget is separate from Gaffer's.
+The Ask page and all demand collectors share it from Monday 00:00 UTC. Without enough budget, demand
+uses template drafts. `GET /api/chat/status` reports the budget and how much is reserved.
+
+Set the per-call amount to a verified upper bound for **any** request in the chain, including the full input,
+output and provider-side fallbacks. Leave calls disabled if you cannot establish that bound. The tracker
+reserves the full amount before each request, including retries and tool rounds, and keeps it charged for
+the week even on failure. It records reported token counts when available. Actual invoices depend on
+provider pricing, so enforce the billing limit with the provider too.
+
 ## Collectors (all optional)
 
 Set `SP_COLLECT=1` to run them on their schedule, or run one from the Sources page (`POST /api/collect/{name}`).
@@ -230,7 +244,7 @@ private, loopback or link-local address. A missing source is "not connected", ne
 | `pulse` | `SP_PULSE_DIR` | Visitors, stars and revenue (AdSense, Stripe) from daily stats files your own job writes (format in `docs/API.md`) |
 | `loom` | `SP_LOOM_REGISTRY` | Apps in a loom deploy registry that are not filed yet |
 | `till` | `config/tills.json` | Each payment path, walked daily without paying (`config/README.md`) |
-| `demand` | `config/demand.json` and a model in `SP_CHAT_PROVIDERS` | Hacker News threads asking for what you sell, with draft replies |
+| `demand` | `config/demand.json`, optionally a budgeted model | Hacker News threads asking for what you sell, with draft replies |
 | `radar_*` | `SP_COLLECT=1` | The demand radar's signals: your Search Console queries, Hacker News, GOV.UK, data.gov.uk, Wikipedia |
 | `stage` | `SP_COLLECT=1` | Each project's growth stage (0-4), from what is already stored |
 

@@ -228,6 +228,8 @@ def draft_with_model(shortlisted: list[dict]) -> tuple[list[dict] | None, str, l
             turn = chat.ASK[provider.kind](provider, system_prompt(), [{"role": "user",
                                                                          "content": candidates_text(shortlisted)}],
                                            [], False, "", secrets)
+        except chat.NotConfigured as blocked:
+            return None, "", problems + [blocked.detail]
         except chat.ProviderFailed as failed:
             problems.append(f"{provider.name}: {failed}")
             continue

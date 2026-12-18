@@ -95,3 +95,20 @@ def test_the_dotenv_reader_never_overrides_the_environment(tmp_path, monkeypatch
     assert (os.environ["SP_TEST_A"], os.environ["SP_TEST_B"], os.environ["SP_TEST_C"]) == ("from file", "b", "from env")
     for name in ("SP_TEST_A", "SP_TEST_B"):
         monkeypatch.delenv(name)
+
+
+def test_collector_examples_are_safe_to_uncomment(tmp_path, monkeypatch):
+    example = (ROOT / ".env.example").read_text().splitlines()
+    names = ("GSC_SERVICE_ACCOUNT_FILE", "GSC_SERVICE_ACCOUNT_JSON", "SP_ALLOW_PRIVATE_HOSTS")
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+    lines = [next(line[2:] for line in example if line.startswith(f"# {name}=")) for name in names]
+    path = tmp_path / ".env"
+    path.write_text("\n".join(lines).replace("HOSTS=0", "HOSTS=1"))
+
+    config._load_dotenv(path)
+
+    assert config.env("GSC_SERVICE_ACCOUNT_FILE") == "./data/gsc-service-account.json"
+    assert "data/" in (ROOT / ".gitignore").read_text().splitlines()
+    assert config.env("GSC_SERVICE_ACCOUNT_JSON") == ""
+    assert config.env("SP_ALLOW_PRIVATE_HOSTS") == "1"

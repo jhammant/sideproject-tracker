@@ -845,3 +845,15 @@ def test_owner_crash_keeps_its_allocation_until_the_call_is_reconciled(client): 
     client.patch(f"/api/agent/calls/{hold}", json={"cost_usd": 0.4}).raise_for_status()
     settled = owner_budget()
     assert (settled["held_usd"], settled["spent_week_usd"], settled["remaining_usd"]) == (0, 0.4, 2.6)
+
+
+def test_old_owner_cost_overflow_disables_the_project_budget(client):
+    enable(client)
+    for _ in range(2):
+        sql(client, "INSERT INTO agent_runs(project_id, started_at, engine, cost_usd) "
+                    "SELECT id, ?, 'legacy', 1e308 FROM projects WHERE slug='pailpal'", (db.now(),))
+
+    budget = owner_of(client)["budget"]
+
+    assert budget["remaining_usd"] == 0 and not budget["allowed"]
+    assert budget["spent_week_usd"] is None and "overflow" in budget["why"]

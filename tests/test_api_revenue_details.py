@@ -401,3 +401,52 @@ def test_saved_target_and_explicit_clear_override_environment(client, monkeypatc
     assert client.post("/api/revenue/target", json={"monthly_gbp": 500}).json()["target_gbp"] == 500
     assert client.post("/api/revenue/target", json={"monthly_gbp": None}).json()["target_gbp"] is None
     assert client.get("/api/overview").json()["revenue"]["target_gbp"] is None
+
+
+def test_valid_measurements_can_sum_above_the_individual_limit(client):
+    amount = 600_000_000_000
+    put_revenue(client, "pailpal", {1: amount, 2: amount}, "manual")
+    put_revenue(client, "minigame", {1: amount}, "manual")
+
+    page = client.get("/api/revenue").json()
+    overview = client.get("/api/overview").json()
+
+    assert page["last_30d"] == overview["totals"]["revenue_30d"] == amount * 3
+    assert page["series"]["gbp"][-1] == amount * 2
+    assert next(row for row in page["projects"] if row["slug"] == "pailpal")["last_30d"] == amount * 2
+    assert page["sources"] == [{"source": "typed in by hand", "gbp": amount * 3}]
+
+
+def test_invalid_legacy_revenue_does_not_swallow_a_valid_day_or_project(client):
+    put_revenue(client, "pailpal", {1: 1e308, 2: 10}, "manual")
+    put_revenue(client, "minigame", {2: 1e308}, "manual")
+
+    page = client.get("/api/revenue").json()
+    overview = client.get("/api/overview").json()
+
+    assert page["last_30d"] == overview["totals"]["revenue_30d"] == 10
+    assert page["series"]["gbp"][-2:] == [10, None]
+    assert page["sources"] == [{"source": "typed in by hand", "gbp": 10}]
+
+
+def test_overflowing_legacy_costs_leave_the_known_monthly_cost_intact(client):
+    for _ in range(2):
+        sql(client, "INSERT INTO costs(project_id,item,amount_gbp,period) "
+                    "SELECT id,'invalid',1e308,'month' FROM projects WHERE slug='pailpal'")
+
+    overview = client.get("/api/overview").json()
+    page = client.get("/api/revenue").json()
+
+    assert overview["totals"]["monthly_cost"] == page["monthly_cost"] == 1
+    assert next(p for p in page["projects"] if p["slug"] == "pailpal")["monthly_cost"] == 1
+
+
+def test_daily_traffic_totals_include_only_valid_host_measurements(client):
+    amount = 600_000_000_000
+    put_traffic(client, "pailpal.example", {1: amount, 2: 5})
+    put_traffic(client, "pailpal.app", {1: amount, 2: 1e308})
+
+    project = client.get("/api/projects/pailpal").json()
+
+    assert project["summary"]["visitors_7d"] == 2 * amount + 5
+    assert project["metrics"]["series"]["visitors"][-3:-1] == [5, 2 * amount]

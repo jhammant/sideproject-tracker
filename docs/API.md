@@ -13,7 +13,8 @@ running instance: every response below was copied from one (a small demo databas
 - Loopback can run without credentials. Any other bind, an unknown bind, or `SP_REQUIRE_TOKEN=1`
   requires an operator `SP_ACCESS_TOKEN` before the database or collectors start. Set the flag when a
   reverse proxy or tunnel exposes a loopback listener.
-- Every request must use a loopback `Host` or the host in `SP_SITE_URL`; other hosts receive `403`.
+- Requests accept a loopback `Host` or the host in `SP_SITE_URL`. With `SP_ACCESS_TOKEN` set, exact
+  addresses in `SP_INTERNAL_HOSTS` (default `web:8080,sideprojects:8080`) also work. Other hosts receive `403`.
   Once configured, every read and write, including the console, static files, OpenAPI and `/health`,
   requires authentication. The browser accepts any Basic username with the operator token as password.
   Scripts send `Authorization: Bearer $SP_ACCESS_TOKEN` for operator access. Automation uses
@@ -21,8 +22,11 @@ running instance: every response below was copied from one (a small demo databas
 - The agent credential can read, record actions, propose work, update tasks and report runs. Operator
   settings, project authority, budgets, pause/resume, scope, delegated limits and approval decisions are
   operator-only (`403` for Gaffer). Spending approvals still require `X-Owner-Key`. The operator-only routes and protected fields are listed in `app/access.py`.
-  Ordinary project writes, including MCP task writes, enforce the current project mode and scope. Planning deletes,
-  paid chat and forced demand searches are operator-only. Gaffer may add to a recorded run cost. Only the operator can correct it downward. Actions record the creating credential as `actor` (`owner` or `gaffer`).
+  Ordinary project writes, including MCP tasks, sessions, panels, Mac sync, spend records and demand test
+  edits, require an in-scope project in `auto` mode. In `propose` mode, submit a proposed action for approval.
+  Reassignment checks both projects. A protected project rejects the whole Mac sync batch. Planning deletes,
+  chat and manual demand collection are operator-only. Chat and both manual demand routes require
+  authentication even on loopback. Scheduled demand drafting uses the same provider budget. Gaffer may add to a recorded run cost. Only the operator can correct it downward. Actions record the creating credential as `actor` (`owner` or `gaffer`).
   Historical and tokenless actions have a null actor. The SQLite `api_audit` table records the credential,
   time, method and path for successful database writes. Authors used by domain rules remain `owner` and `agent`.
 - Send bodies with `Content-Type: application/json` (`415` otherwise). Browser writes from another origin
@@ -132,7 +136,7 @@ The agent catalogue excludes operator tools and calling a hidden name directly r
 | POST | `/api/spend/{id}/actual` | Record the total spent on an item so far (`{"actual_gbp", "evidence"}`); it can only rise. Over the approved amount freezes the project |
 | POST | `/api/spend/{id}/log` | A management change within what the owner approved (`409` beyond it), or a daily reading |
 | POST | `/api/spend/{id}/pause` | Operator only. Pause an item. |
-| POST | `/api/spend/{id}/stop` | Stop an item for good (anyone, any time) |
+| POST | `/api/spend/{id}/stop` | Stop an item for good (worker project restrictions apply) |
 | POST | `/api/spend/{id}/resume` | the owner only: ask to resume a paused item. `202` with an approval action; headroom is checked now and again when they approve |
 | POST | `/api/spend/{id}/live` | the owner only: the approved trial is set up and live on the platform. `202` with an approval action |
 | POST | `/api/spend/{id}/review` | Close a trial that ran (on its last day, or once stopped): plan against actual on every line, kept on the item and as an experiment (channel `paid`), posted to Discord |
@@ -151,7 +155,7 @@ The agent catalogue excludes operator tools and calling a hidden name directly r
 | POST | `/api/agent/runs/skipped` | Record a skipped run with its reason. |
 | POST | `/api/agent/runs/{run_id}/calls` | Reserve a model call estimate against the remaining weekly, per-run and owner budgets. |
 | GET | `/api/agent/runs/{run_id}/calls` | Inspect calls, their estimates and settlements. |
-| PATCH | `/api/agent/calls/{call_id}` | Reconcile once with `cost_usd` (number or null for unknown cost). |
+| PATCH | `/api/agent/calls/{call_id}` | Reconcile once with `cost_usd` (0 to 100,000, matching the run cost range, or null for unknown cost). |
 | POST | `/api/agent/scope` | `{"focus": "earning"}`: the agent sees and changes only projects that earn; `"all"`: every project |
 | GET | `/api/agent/state` | Is the agent paused, and what its runner last reported; `name` is the agent's name, Gaffer |
 | POST | `/api/agent/state` | Pause or resume the agent (`{"paused": true}`); while paused, starting a run is a 409 |
@@ -202,11 +206,11 @@ The agent catalogue excludes operator tools and calling a hidden name directly r
 | GET | `/api/demand/sources` | The radar's sources: status (`connected`, `not_connected`, `failing`, `not_run`), what each last found, and the exact setup step for those not connected |
 | POST | `/api/demand/sources/{collector}/collect` | Collect one radar source now (`radar_hn`, `radar_govuk` ...), even if this week's collection is done; recorded like any collector run. `429` (with `Retry-After`) within 15 minutes of its last collection |
 | GET | `/api/sources` | Collectors and what is not connected; `demand_sources` is the radar's sources (as `GET /api/demand/sources`) |
-| POST | `/api/collect/{name}` | Run one collector now |
-| POST | `/api/sources/revenue-map` | Count a revenue label under a project |
+| POST | `/api/collect/{name}` | Run one collector now. The demand collector requires operator authentication. |
+| POST | `/api/sources/revenue-map` | Map or unmap a revenue label. Worker writes check both the existing project and its replacement. |
 | POST | `/api/ingest/mac` | What the Mac knows |
 | GET | `/api/chat/status` | Is the chat set up: the providers in `SP_CHAT_PROVIDERS` by name, model and host (never a key), which setting is missing when it is not, and which provider answered last |
-| POST | `/api/chat` | Ask a question: `{"message", "conversation_id"?}` is kept as a conversation, `{"messages": [...]}` is answered once and not kept. Returns the reply (`content`), `provider`, `model`, the look-ups it made (`tools`, `looked_at`) and the providers tried (`attempts`). Read-only: it writes only its own conversation tables. `503` when no provider is configured, `502` when none answered |
+| POST | `/api/chat` | Ask a question: `{"message", "conversation_id"?}` is kept as a conversation, `{"messages": [...]}` is answered once and not kept. Returns the reply (`content`), `provider`, `model`, the look-ups it made (`tools`, `looked_at`) and the providers tried (`attempts`). Tools are read-only. The server records conversations and provider usage. `503` when the provider or spending budget is unavailable, `502` when none answered |
 | GET | `/api/chat/conversations` | The kept conversations, newest first |
 | GET | `/api/chat/conversations/{id}` | One conversation with its messages |
 | DELETE | `/api/chat/conversations/{id}` | Delete a conversation and its messages |
@@ -1125,7 +1129,7 @@ A hand-typed point (stored with source `manual`). Posting the same metric and da
 | Field | Type | Notes |
 |---|---|---|
 | `metric` | string | Required. Lowercase letters, digits, underscores (e.g. `subscribers`, `mrr_gbp`, `revenue_gbp`). The per-host names (`visitors`, `views`, `errors`, `callers`, `calls`, `uptime_pct`, `response_ms`) are refused. |
-| `value` | number | Required; finite, between -1,000,000,000,000 and 1,000,000,000,000 |
+| `value` | number | Each measurement must be finite and between -1,000,000,000,000 and 1,000,000,000,000. Totals can exceed this range. |
 | `day` | day | Default: today |
 
 ```text

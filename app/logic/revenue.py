@@ -6,11 +6,12 @@ Only complete days count, so every window ends on yesterday. Pounds only: other 
 converted.
 """
 import calendar
+import math
 import sqlite3
 
 from .. import config, db
 from . import portfolio as portfolio_logic
-from .util import get_setting, set_setting, shift, span, sum_numbers, valid_number
+from .util import MEASUREMENT_RANGE_SQL, get_setting, set_setting, shift, span, sum_numbers, valid_number
 
 SERIES_DAYS = 90
 EARNING_MODELS = ("ads", "subscriptions", "one-off", "affiliate")
@@ -39,17 +40,17 @@ def pulse_days(conn: sqlite3.Connection) -> dict:
 def by_day(conn: sqlite3.Connection, start: str, end: str) -> dict:
     """day -> pounds, over every project plus the money that is on no project."""
     out: dict = {}
-    for r in db.rows(conn, """
+    for r in db.rows(conn, f"""
             SELECT day, SUM(value) AS value FROM project_metrics
-            WHERE metric = 'revenue_gbp' AND day BETWEEN ? AND ? GROUP BY day""", (start, end)):
-        total = sum_numbers([r["value"]])
-        if total is not None:
-            out[r["day"]] = total
+            WHERE metric = 'revenue_gbp' AND day BETWEEN ? AND ? AND value {MEASUREMENT_RANGE_SQL}
+            GROUP BY day""", (start, end)):
+        if math.isfinite(r["value"]):
+            out[r["day"]] = r["value"]
     for day, entry in pulse_days(conn).items():
         if start <= day <= end and isinstance(entry, dict):
-            total = sum_numbers([out.get(day, 0.0), entry.get("unattributed_gbp") or 0.0])
-            if total is not None and valid_number(entry.get("unattributed_gbp") or 0.0):
-                out[day] = total
+            loose = entry.get("unattributed_gbp") or 0.0
+            if valid_number(loose):
+                out[day] = out.get(day, 0.0) + loose
     return out
 
 
@@ -68,14 +69,13 @@ def by_source(conn: sqlite3.Connection, start: str, end: str) -> list[dict]:
         if not (start <= day <= end) or not isinstance(entry, dict):
             continue
         for name, amount in (entry.get("sources") or {}).items():
-            total = sum_numbers([found.get(name, 0.0), amount])
-            if total is not None:
-                found[name] = total
-    manual = conn.execute("""
+            if valid_number(amount):
+                found[name] = found.get(name, 0.0) + amount
+    manual = conn.execute(f"""
         SELECT SUM(value) AS value FROM project_metrics
-        WHERE metric = 'revenue_gbp' AND source = 'manual' AND day BETWEEN ? AND ?""", (start, end)).fetchone()["value"]
-    manual = sum_numbers([manual])
-    if manual:
+        WHERE metric = 'revenue_gbp' AND source = 'manual' AND day BETWEEN ? AND ?
+          AND value {MEASUREMENT_RANGE_SQL}""", (start, end)).fetchone()["value"]
+    if manual and math.isfinite(manual):
         found["typed in by hand"] = manual
     return [{"source": name, "gbp": round(amount, 2)}
             for name, amount in sorted(found.items(), key=lambda item: (-item[1], item[0])) if abs(amount) >= 0.005]
@@ -214,14 +214,14 @@ def summary(conn: sqlite3.Connection, today: str | None = None) -> dict:
     before = by_project(conn, shift(today, -60), shift(today, -31))
     this_month = by_project(conn, month_start, yesterday) if head["month_days"]["elapsed"] else {}
     per_day: dict = {}
-    for r in db.rows(conn, """
+    for r in db.rows(conn, f"""
             SELECT project_id, day, SUM(value) AS value FROM project_metrics
-            WHERE metric = 'revenue_gbp' AND day BETWEEN ? AND ? GROUP BY project_id, day""",
-                     (shift(today, -30), yesterday)):
-        if valid_number(r["value"]):
+            WHERE metric = 'revenue_gbp' AND day BETWEEN ? AND ? AND value {MEASUREMENT_RANGE_SQL}
+            GROUP BY project_id, day""", (shift(today, -30), yesterday)):
+        if math.isfinite(r["value"]):
             per_day.setdefault(r["project_id"], {})[r["day"]] = r["value"]
     ever = {r["project_id"] for r in conn.execute(
-        "SELECT DISTINCT project_id FROM project_metrics WHERE metric = 'revenue_gbp'")}
+        f"SELECT DISTINCT project_id FROM project_metrics WHERE metric = 'revenue_gbp' AND value {MEASUREMENT_RANGE_SQL}")}
 
     rows = []
     for p in portfolio["projects"]:
@@ -263,13 +263,11 @@ def summary(conn: sqlite3.Connection, today: str | None = None) -> dict:
         if not (since <= day <= yesterday) or not isinstance(entry, dict):
             continue
         for label, amount in (entry.get("unattributed") or {}).items():
-            total = sum_numbers([loose.get(label, 0.0), amount])
-            if total is not None:
-                loose[label] = round(total, 2)
+            if valid_number(amount):
+                loose[label] = round(loose.get(label, 0.0) + amount, 2)
         for currency, amount in (entry.get("other_currencies") or {}).items():
-            total = sum_numbers([other.get(currency, 0.0), amount])
-            if total is not None:
-                other[currency] = round(total, 2)
+            if valid_number(amount):
+                other[currency] = round(other.get(currency, 0.0) + amount, 2)
 
     dates = span(yesterday, SERIES_DAYS)
     days = by_day(conn, dates[0], yesterday)

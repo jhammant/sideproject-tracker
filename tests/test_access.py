@@ -11,6 +11,7 @@ from app import config, db
 from app.logic.util import shift
 from app.main import create_app
 from test_api_support import make_app, sql
+from test_api_review_fixes import discovered
 from test_api_spend import AD, KEY, approved_item, spending_allowed
 import test_api_radar_briefs as radar
 
@@ -281,9 +282,222 @@ def test_agent_project_writes_obey_earning_scope(tracker):
 @pytest.mark.parametrize("path,body", [
     ("/api/chat", {"message": "Spend the provider budget"}),
     ("/api/demand/refresh", None),
+    ("/api/collect/demand", None),
 ])
 def test_paid_model_entry_points_require_the_operator(tracker, path, body):
     response = tracker.post(path, json=body, headers=GAFFER)
 
     assert response.status_code == 403
     assert "operator credential" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("host", ["web:8080", "sideprojects:8080"])
+def test_internal_worker_hosts_require_authentication(tracker, host):
+    headers = {"Host": host}
+
+    health = tracker.get("/health", headers={**headers, **GAFFER})
+    state = tracker.get("/api/agent/state", headers={**headers, **GAFFER})
+    anonymous = tracker.get("/health", headers={**headers, "Authorization": ""})
+
+    assert (health.status_code, state.status_code, anonymous.status_code) == (200, 200, 401)
+
+
+def test_internal_addresses_are_exact_and_never_enable_tokenless_access(tracker, monkeypatch):
+    monkeypatch.setattr(config, "INTERNAL_HOSTS", ("custom:8080",))
+
+    def health(host):
+        return tracker.get("/health", headers={"Host": host, **GAFFER}).status_code
+
+    results = [health(host) for host in ("custom:8080", "custom:8081", "web:8080", "custom.example:8080")]
+    monkeypatch.setattr(config, "ACCESS_TOKEN", "")
+    tokenless = health("custom:8080")
+
+    assert results == [200, 403, 403, 403]
+    assert tokenless == 403
+
+
+def protect(tracker, mode="off"):
+    tracker.patch("/api/projects/pailpal", json={"agent_mode": mode}).raise_for_status()
+
+
+@pytest.mark.parametrize("kind,key", [("host", "moved.example"), ("repo", "example-user/pailpal"),
+                                      ("local_repo", "~/dev/pailpal")])
+def test_inbox_checks_the_source_before_moving_or_ignoring_an_asset(tracker, kind, key):
+    item_id = discovered(tracker, kind, key)
+    path = f"/api/inbox/{item_id}"
+    tracker.post(path + "/assign", json={"project": "pailpal"}).raise_for_status()
+    sql(tracker, "INSERT INTO project_metrics(project_id, metric, day, value, source) "
+                 "SELECT id,'stars',?,42,'github' FROM projects WHERE slug='pailpal'", (db.today(),))
+    protect(tracker)
+
+    moved = tracker.post(path + "/assign", headers=GAFFER, json={"project": "minigame"})
+    created = tracker.post(path + "/assign", headers=GAFFER, json={"create": {"name": "New home"}})
+    ignored = tracker.post(path + "/ignore", headers=GAFFER)
+
+    assert (moved.status_code, created.status_code, ignored.status_code) == (403, 403, 403)
+    assert sql(tracker, "SELECT slug FROM projects WHERE slug='new-home'") == []
+    assert sql(tracker, "SELECT value FROM project_metrics WHERE metric='stars'") == [{"value": 42}]
+    assert sql(tracker, "SELECT p.slug FROM discovered d JOIN projects p ON d.project_id=p.id WHERE d.id=?",
+               (item_id,)) == [{"slug": "pailpal"}]
+
+
+def test_propose_mode_accepts_proposals_but_no_direct_edits(tracker):
+    protect(tracker, "propose")
+
+    direct = tracker.patch("/api/projects/pailpal", headers=GAFFER, json={"name": "Changed"})
+    proposed = tracker.post("/api/actions", headers=GAFFER, json={"project": "pailpal", "title": "Rename it"})
+
+    assert direct.status_code == 403
+    assert proposed.status_code == 201 and proposed.json()["risk"] == "approval"
+    assert tracker.get("/api/projects/pailpal").json()["project"]["name"] == "PailPal"
+
+
+@pytest.mark.parametrize("destination", [None, "minigame"])
+def test_revenue_mapping_protects_the_previous_project(tracker, destination):
+    path = "/api/sources/revenue-map"
+    tracker.post(path, json={"label": "shop", "project": "pailpal"}).raise_for_status()
+    protect(tracker)
+
+    response = tracker.post(path, headers=GAFFER, json={"label": "shop", "project": destination})
+
+    assert response.status_code == 403
+    assert tracker.get("/api/sources").json()["revenue"]["map"] == {"shop": "pailpal"}
+
+
+def test_session_logging_cannot_create_learning_tasks_or_replace_protected_live_sessions(tracker):
+    task = tracker.get("/api/tasks?project=pailpal").json()["items"][0]
+    ref = {"kind": "task", "ref": task["id"]}
+    tracker.put("/api/sessions/live", json={"sessions": [ref]}).raise_for_status()
+    protect(tracker)
+
+    ended = tracker.post("/api/sessions", headers=GAFFER, json={**ref, "event": "ended", "needed": "agent",
+                                                              "outcome": "partial", "fix": "Extra work"})
+    cleared = tracker.put("/api/sessions/live", headers=GAFFER, json={"sessions": []})
+
+    assert (ended.status_code, cleared.status_code) == (403, 403)
+    assert not sql(tracker, "SELECT id FROM tasks WHERE title LIKE '%Extra work%'")
+    assert not sql(tracker, "SELECT id FROM sessions")
+    assert sql(tracker, "SELECT ref FROM live_sessions") == [{"ref": task["id"]}]
+
+
+@pytest.mark.parametrize("payload", [
+    {"repos": [{"path": "~/dev/pailpal", "commits_7d": 44}]},
+    {"domains": [{"domain": "pailpal.example", "renew_gbp": 940}]},
+])
+def test_mac_ingest_rolls_back_the_whole_batch_for_a_protected_project(tracker, payload):
+    protect(tracker)
+    payload["repos"] = [{"path": "/extra-repo"}, *payload.get("repos", [])]
+
+    response = tracker.post("/api/ingest/mac", headers=GAFFER, json=payload)
+
+    assert response.status_code == 403
+    assert not sql(tracker, "SELECT id FROM discovered WHERE key='/extra-repo'")
+    assert not sql(tracker, "SELECT value FROM project_metrics WHERE metric='commits'")
+    assert sql(tracker, "SELECT amount_gbp FROM costs") == [{"amount_gbp": 12}]
+
+
+def test_spend_actual_and_trial_changes_check_the_item_project(tracker):
+    spending_allowed(tracker)
+    item = approved_item(tracker, 20)
+    path = f"/api/spend/{item['id']}"
+    before = sql(tracker, "SELECT actual_gbp, state FROM spend_items")
+    protect(tracker)
+
+    actual = tracker.post(path + "/actual", headers=GAFFER, json={"actual_gbp": 30, "evidence": "statement"})
+    logged = tracker.post(path + "/log", headers=GAFFER, json={"kind": "reading", "visits": 2})
+    stopped = tracker.post(path + "/stop", headers=GAFFER)
+    reviewed = tracker.post(path + "/review", headers=GAFFER, json={
+        "visits": 2, "verdict": "loss", "learnings": "No sales", "recommendation": "stop"})
+
+    assert all(r.status_code == 403 for r in (actual, logged, stopped, reviewed))
+    assert sql(tracker, "SELECT actual_gbp, state FROM spend_items") == before
+
+
+def test_panel_subject_and_explicit_project_cannot_bypass_protection(tracker):
+    panel = {"subject": "decision:pailpal",
+             "views": [{"engine": "test", "lines": {"views": {"low": 1, "expected": 2, "high": 3}}}]}
+    saved = tracker.post("/api/panels", json=panel).json()
+    protect(tracker)
+
+    implicit = tracker.post("/api/panels", headers=GAFFER, json=panel)
+    override = tracker.post("/api/panels", headers=GAFFER, json={**panel, "project": "minigame"})
+    score = tracker.post(f"/api/panels/{saved['id']}/score", headers=GAFFER, json={"actuals": {"views": 2}})
+
+    attached = tracker.post("/api/projects/minigame/spend", headers=GAFFER,
+                            json={**AD, "amount_gbp": 10, "panel_id": saved["id"]})
+
+    assert all(r.status_code == 403 for r in (implicit, override, score, attached))
+    assert sql(tracker, "SELECT item_id FROM panels") == [{"item_id": None}]
+    assert not sql(tracker, "SELECT id FROM spend_items")
+
+
+def test_demand_test_cannot_attach_a_host_or_file_a_review_on_an_off_project(tracker):
+    trial = radar.passed_test(tracker)
+    slug = sql(tracker, "SELECT p.slug FROM projects p JOIN demand_tests d ON p.id=d.project_id WHERE d.id=?",
+               (trial["id"],))[0]["slug"]
+    tracker.patch(f"/api/projects/{slug}", json={"agent_mode": "off"}).raise_for_status()
+    path = f"/api/demand/tests/{trial['id']}"
+
+    changed = tracker.patch(path, headers=GAFFER, json={"page_url": "https://trial.example/"})
+    reviewed = tracker.post(path + "/review", headers=GAFFER, json={"verdict": "kill", "why": "no visits"})
+
+    assert (changed.status_code, reviewed.status_code) == (403, 403)
+    assert not sql(tracker, "SELECT id FROM project_hosts WHERE host='trial.example'")
+
+
+def test_demand_outcome_checks_the_handed_task_project(tracker):
+    radar.search_console(tracker)
+    theme = radar.garden_theme(tracker)
+    [site] = radar.put(tracker, radar.garden(theme)).json()["ids"]
+    radar.write_brief(tracker, site, radar.modify_body(theme)).raise_for_status()
+    path = f"/api/demand/opportunities/{site}"
+    tracker.post(path + "/hand").raise_for_status()
+    protect(tracker)
+
+    outcome = tracker.post(path + "/outcome", headers=GAFFER, json={"clicks_after": 5})
+
+    assert outcome.status_code == 403
+    assert not sql(tracker, "SELECT id FROM notes WHERE title LIKE 'Demand radar outcome%'")
+
+
+def test_extreme_call_settlements_are_refused_and_leave_holds_in_place(tracker):
+    tracker.post("/api/agent/budget", json={"weekly_usd": 10}).raise_for_status()
+    calls = []
+    for _ in range(2):
+        run = tracker.post("/api/agent/runs", headers=GAFFER, json={"engine": "claude"}).json()
+        reserved = tracker.post(f"/api/agent/runs/{run['id']}/calls", headers=GAFFER, json={
+            "engine": "claude", "model": "sonnet", "purpose": "test", "estimate_usd": 1})
+        calls.append(reserved.json()["id"])
+
+    replies = [tracker.patch(f"/api/agent/calls/{n}", headers=GAFFER, json={"cost_usd": 1e308}) for n in calls]
+    budget = tracker.get("/api/agent/budget").json()
+
+    assert [r.status_code for r in replies] == [422, 422]
+    assert budget == tracker.get("/api/agent/state").json()["budget"]
+    assert (budget["held_usd"], budget["remaining_usd"]) == (2, 8)
+
+
+def test_overflow_in_old_run_costs_blocks_new_spend_without_breaking_the_budget(tracker):
+    tracker.post("/api/agent/budget", json={"weekly_usd": 10}).raise_for_status()
+    for _ in range(2):
+        sql(tracker, "INSERT INTO agent_runs(started_at, engine, cost_usd) VALUES(?, 'old', 1e308)", (db.now(),))
+
+    budget = tracker.get("/api/agent/budget").json()
+    start = tracker.post("/api/agent/runs", headers=GAFFER, json={"engine": "claude"})
+
+    assert start.status_code == 409
+    assert budget == tracker.get("/api/agent/state").json()["budget"]
+    assert not budget["allowed"] and budget["remaining_usd"] == 0 and "overflow" in budget["why"]
+
+
+def test_new_projects_must_be_in_scope_whether_created_directly_or_from_the_inbox(tracker):
+    tracker.post("/api/agent/scope", json={"focus": "earning"}).raise_for_status()
+    item_id = discovered(tracker, "host", "new-site.example")
+    project = {"name": "Outside scope", "revenue_model": "none"}
+
+    direct = tracker.post("/api/projects", json=project, headers=GAFFER)
+    assigned = tracker.post(f"/api/inbox/{item_id}/assign", json={"create": project}, headers=GAFFER)
+
+    assert (direct.status_code, assigned.status_code) == (403, 403)
+    assert not sql(tracker, "SELECT id FROM projects WHERE name='Outside scope'")
+    assert not sql(tracker, "SELECT id FROM project_hosts WHERE host='new-site.example'")

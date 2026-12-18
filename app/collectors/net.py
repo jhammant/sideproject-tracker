@@ -66,27 +66,11 @@ def is_public(address: str) -> bool:
     return ip.is_global
 
 
-def resolves_privately(host: str) -> bool:
-    """True when any address of `host` is not a public one. A name that does not resolve is left to the request,
-    which will fail and say so."""
-    if ALLOW_PRIVATE:
-        return False
-    try:
-        return any(not is_public(a) for a in addresses(host))
-    except OSError:
-        return False
-
-
 def public_address(host: str) -> str | None:
-    """Where to connect for `host`: one of its addresses once all of them are known to be public, so the
-    connection goes to what was checked. None when any is private. The name itself when it does not resolve or
-    nothing is looked up (fake transport); fetch turns a real lookup failure into a connection error without sending."""
-    try:
-        found = addresses(host)
-    except OSError:
-        return host
+    """Return a validated IP, None for a blocked address, or raise OSError if DNS failed."""
+    found = addresses(host)
     if not found:
-        return host
+        raise OSError("name resolution failed")
     if not ALLOW_PRIVATE and any(not is_public(a) for a in found):
         return None
     return next((a for a in found if ":" not in a), found[0])
@@ -234,17 +218,16 @@ def fetch(http: httpx.Client, url: str, *, max_bytes: int = MAX_BYTES, method: s
             if not trackable(request.url.host):
                 out.error = f"blocked host: {request.url.host}"
                 return out
-            address = public_address(request.url.host)
-            if address is None:
-                out.error = f"blocked host: {request.url.host} resolves to a private address"
-                return out
-            if address == request.url.host and _transport is None:
-                out.error = "connect: name resolution failed"
-                return out
-            if address != request.url.host:
+            if _transport is None or _resolver is not None:
+                try:
+                    address = public_address(request.url.host)
+                except OSError:
+                    out.error = "connect: name resolution failed"
+                    return out
+                if address is None:
+                    out.error = f"blocked host: {request.url.host} resolves to a private address"
+                    return out
                 request.extensions["pinned_address"] = address
-            else:
-                request.extensions.pop("pinned_address", None)
             response = http.send(request, stream=True)
             out.final_url = str(response.url)
             nxt = response.next_request if response.is_redirect else None

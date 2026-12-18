@@ -32,13 +32,8 @@ def get_conn(request: Request):
 Conn = Depends(get_conn)
 
 
-def authorize_project(conn: sqlite3.Connection, project: dict | None) -> None:
-    agent_logic.check_write(conn, project, access.domain_author("owner"))
-
-
 def authorize_project_id(conn: sqlite3.Connection, project_id: int | None) -> None:
-    if project_id is not None:
-        authorize_project(conn, db.row(conn, "SELECT * FROM projects WHERE id = ?", (project_id,)))
+    agent_logic.check_write_id(conn, project_id)
 
 
 def project_or_404(conn: sqlite3.Connection, slug: str, *, write: bool = False) -> dict:
@@ -46,7 +41,7 @@ def project_or_404(conn: sqlite3.Connection, slug: str, *, write: bool = False) 
     if not project:
         raise HTTPException(404, f"no project with the slug '{slug}'")
     if write:
-        authorize_project(conn, project)
+        agent_logic.check_write(conn, project)
     return project
 
 

@@ -104,7 +104,7 @@ def create_app(db_path: Path | str | None = None, seed_dir: Path | str | None = 
         if not app.state.started:
             return JSONResponse({"detail": "tracker startup validation is required"}, status_code=503)
         if not access.allowed_host(request.headers.get("host", "")):
-            return JSONResponse({"detail": "this Host is not allowed: use a loopback address or the host in SP_SITE_URL"},
+            return JSONResponse({"detail": "this host is not allowed by the tracker configuration"},
                                 status_code=403)
         is_mcp = request.scope["path"] == "/mcp"
         who = access.credential(request.headers, bearer_only=is_mcp)

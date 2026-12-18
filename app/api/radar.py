@@ -52,7 +52,7 @@ from .. import access, config, db
 from ..logic import radar, radar_briefs, radar_import, radar_tests
 from ..logic.util import parse_day
 from . import schemas
-from .common import Conn
+from .common import Conn, authorize_project_id
 
 router = APIRouter(prefix="/api/demand")
 COLLECT_COOLDOWN_MINUTES = 15        # "Collect now" again within this is refused: a modest rate for each service
@@ -382,6 +382,7 @@ def test_change(test_id: int, body: TestChange, request: Request, conn=Conn):
     """`page_url` and `started_on` when the page is live (starts the clock). The bar, the price and the length are
     the owner's: 403 unless they come from the console's own page."""
     found = test_or_404(conn, test_id)
+    authorize_project_id(conn, found["project_id"])
     values = body.model_dump(exclude_unset=True)
     nulls = [k for k, v in values.items() if v is None and k != "price_gbp"]
     if nulls:
@@ -396,6 +397,7 @@ def test_review(test_id: int, body: TestReview, request: Request, conn=Conn):
     MIN_VISITS visitors until the test has been extended twice; kill closes the opportunity for good unless the owner
     reopens it; extend runs it another `days`. `author` 'owner' counts only from the console (anyone else is 'api')."""
     found = test_or_404(conn, test_id)
+    authorize_project_id(conn, found["project_id"])
     check_run(conn, body.run_id)
     return radar_tests.review(conn, found, {**body.model_dump(), "author": who(request, body.author)})
 
