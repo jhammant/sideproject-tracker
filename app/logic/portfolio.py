@@ -450,6 +450,12 @@ def sum_known(values) -> float | None:
     return round(total, 2) if total is not None else None
 
 
+def revenue_sum(portfolio: dict, projects: list[dict], window: str) -> float | None:
+    """What these projects took in `window` ("revenue_7d" or "revenue_30d"), from the unrounded amounts, so that
+    fractions of a penny are neither lost nor inflated. None when none of them has ever had a figure."""
+    return sum_known(portfolio[window].get(p["id"]) or 0.0 for p in projects if p[window] is not None)
+
+
 def compared(projects: list[dict]) -> dict:
     """Week on week across the projects whose two weeks can be compared (see `compare_weeks`)."""
     able = [p for p in projects if p["traffic_days"] and p["traffic_days"]["comparable"]]
@@ -480,7 +486,7 @@ def totals(conn: sqlite3.Connection, portfolio: dict) -> dict:
         "visitors_change_pct": pct_change(like_for_like["week"], like_for_like["previous_week"]),
         "visitors_compared": like_for_like,
         "views_7d": sum(p["views_7d"] or 0 for p in active),
-        "revenue_30d": sum_known(p["revenue_30d"] for p in everything),
+        "revenue_30d": revenue_sum(portfolio, everything, "revenue_30d"),
         "revenue_not_connected": revenue_not_connected(conn),
         "monthly_cost": round(sum(c["monthly_gbp"] for c in priced), 2) if priced else None,
         "costs_without_amount": len(portfolio["costs"]) - len(priced),

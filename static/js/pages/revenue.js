@@ -1,6 +1,6 @@
 // #/revenue  The monthly target, the total, and where the money comes from: by site, family and source.
 import { h, join } from '../dom.js';
-import { num, money, pct, day, plural, change, NONE } from '../format.js';
+import { num, money, pennies, pct, day, plural, change, NONE } from '../format.js';
 import { chart } from '../charts.js';
 import { pageHead, block, progress, statusChip, projectLink, empty, button, formDialog, toast } from '../ui.js';
 import { api } from '../api.js';
@@ -136,7 +136,7 @@ function familiesBlock(data) {
 
 function sourcesBlock(data) {
   const sources = data.sources || [];
-  const loose = data.unattributed || [];
+  const loose = pennies(data.unattributed || [], data.unattributed_gbp);
   const other = Object.entries(data.other_currencies || {});
   if (!sources.length && !loose.length && !other.length) return null;
   return block('By source', { note: 'Last 30 days, as each feed reported it.' },

@@ -62,7 +62,8 @@ def weekly(conn: sqlite3.Connection, today: str | None = None) -> dict:
         "totals": {"visitors_7d": visitors, "visitors_prev_7d": previous,
                    "visitors_change_pct": pct_change(like_for_like["week"], like_for_like["previous_week"]),
                    "visitors_compared": like_for_like,
-                   "revenue_7d": portfolio_logic.sum_known(r["revenue_7d"] for r in rows),
+                   "revenue_7d": portfolio_logic.revenue_sum(
+                       portfolio, [p for p in portfolio["projects"] if p["status"] != "retired"], "revenue_7d"),
                    "tasks_done": len(done["tasks"]), "experiments_ended": len(done["experiments"]),
                    "actions_done": len(done["actions"])},
         "projects": rows,

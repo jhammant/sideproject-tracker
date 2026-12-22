@@ -2,11 +2,13 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from app import db  # noqa: E402
 from app.collectors import pulse  # noqa: E402
-from app.logic import notify  # noqa: E402
+from app.logic import agent as agent_logic, notify  # noqa: E402
 from app.logic.util import shift  # noqa: E402
 from test_api_support import client, connect, put_traffic, sql  # noqa: E402,F401
 
@@ -450,3 +452,55 @@ def test_daily_traffic_totals_include_only_valid_host_measurements(client):
 
     assert project["summary"]["visitors_7d"] == 2 * amount + 5
     assert project["metrics"]["series"]["visitors"][-3:-1] == [5, 2 * amount]
+
+
+# ---- fractions of a penny, and figures no total can hold ----
+
+@pytest.mark.parametrize("each, expected", [(0.004, 0.04), (0.006, 0.06)])
+def test_totals_over_projects_neither_lose_nor_inflate_fractions_of_a_penny(client, each, expected):
+    # Arrange: ten sites in one family, each earning part of a penny
+    for n in range(10):
+        client.post("/api/projects", json={"name": f"Tiny {n}", "category": "Tiny", "status": "live",
+                                           "revenue_model": "subscriptions"}).raise_for_status()
+        put_revenue(client, f"tiny-{n}", {1: each})
+
+    # Act
+    page = client.get("/api/revenue").json()
+    overview = client.get("/api/overview").json()
+    review = client.get("/api/review/weekly").json()
+
+    # Assert
+    [family] = [f for f in page["categories"] if f["category"] == "Tiny"]
+    assert (family["projects"], family["last_30d"]) == (10, expected)
+    assert page["paid"]["last_30d"] == page["last_30d"] == expected
+    assert overview["totals"]["revenue_30d"] == review["totals"]["revenue_7d"] == expected
+
+
+def test_a_legacy_revenue_figure_too_large_to_add_up_leaves_analytics_working(client):
+    # Arrange: rows from before the bounds, on days that also have visitors, beside one real figure
+    put_revenue(client, "pailpal", {1: 1e308, 2: 1e308, 3: 5})
+    put_traffic(client, "pailpal.example", {ago: 100 for ago in range(1, 8)})
+
+    # Act
+    portfolio = client.get("/api/analytics")
+    project = client.get("/api/projects/pailpal/analytics")
+
+    # Assert
+    assert portfolio.status_code == project.status_code == 200
+    [row] = [r for r in portfolio.json()["revenue"] if r["project"] == "pailpal"]
+    assert row["revenue"] == row["revenue_30d"] == 5
+
+
+def test_the_weekly_message_says_cost_unknown_when_last_weeks_charges_overflowed(client):
+    # Arrange: two old charges that no total can hold, in the last complete week
+    monday = agent_logic.week_start(db.today())
+    for _ in range(2):
+        sql(client, "INSERT INTO agent_runs(started_at, finished_at, ok, cost_usd) VALUES(?, ?, 1, 1e308)",
+            (shift(monday, -3) + "T09:00:00Z", shift(monday, -3) + "T10:00:00Z"))
+
+    # Act
+    card = client.get("/api/scorecard").json()
+
+    # Assert
+    assert card["weeks"][1]["agent_cost_usd"] is None and card["weeks"][1]["unpriced_runs"] == 0
+    assert notify.agent_line(card).startswith("Agent last week: cost unknown over 2 runs")

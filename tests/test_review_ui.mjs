@@ -51,6 +51,19 @@ test('revenue uses the saved aggregate even when old ad labels rounded to zero',
   assert.ok(text.some(line => line.includes('£0.40 is on no site')));
 });
 
+test('a leftover under half a penny is not offered as money on no site', async () => {
+  const { render } = await import('../static/js/pages/revenue.js');
+  const { text } = capturePage();
+  const label = (name, gbp) => ({ label: name, gbp });
+  const page = { month: '2026-12', month_days: {}, last_30d: 9 };
+  responses['/api/revenue'] = { ...page, unattributed_gbp: 8, unattributed: [label('stripe:shop', 8), label('adsense', -0.001)] };
+
+  await render({ title() {} });
+
+  assert.ok(text.some(line => line.includes('stripe:shop')));
+  assert.ok(!text.some(line => line.includes('adsense')));
+});
+
 test('legacy charge overflow leaves Gaffer controls and approvals available', async () => {
   const { render } = await import('../static/js/pages/agent.js');
   const { text, labels } = capturePage();

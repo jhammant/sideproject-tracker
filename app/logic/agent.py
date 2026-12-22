@@ -228,12 +228,19 @@ def can_write_id(conn: sqlite3.Connection, project_id: int | None) -> bool:
     return True
 
 
-def check_write(conn: sqlite3.Connection, project: dict | None) -> None:
+def check_write(conn: sqlite3.Connection, project: dict | None, *, proposal: bool = False) -> None:
     """Apply the current project mode and scope to every ordinary agent write."""
-    if access.actor.get() != "gaffer" or project is None:
+    if access.actor.get() == "gaffer":
+        check_agent(conn, project, proposal=proposal)
+
+
+def check_agent(conn: sqlite3.Connection, project: dict | None, *, proposal: bool = False) -> None:
+    """May the agent write here, whoever is asking? `proposal`: the write only supports something the operator
+    still decides, so a project in 'propose' mode accepts it."""
+    if project is None:
         return
     check_scope(conn, project, "agent")
-    if project["agent_mode"] == "propose":
+    if project["agent_mode"] == "propose" and not proposal:
         raise Refused(403, "this project requires approval: submit a proposed action instead")
     if project["agent_mode"] == "off":
         raise Refused(403, "the agent is switched off for this project (agent_mode is 'off')")

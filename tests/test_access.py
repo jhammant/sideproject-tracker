@@ -3,12 +3,15 @@ import base64
 import os
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app import config, db
+from app.logic import agent as agent_logic, notify
 from app.logic.util import shift
 from app.main import create_app
 from test_api_support import make_app, sql
@@ -768,3 +771,128 @@ def test_new_projects_must_be_in_scope_whether_created_directly_or_from_the_inbo
     assert (direct.status_code, assigned.status_code) == (403, 403)
     assert not sql(tracker, "SELECT id FROM projects WHERE name='Outside scope'")
     assert not sql(tracker, "SELECT id FROM project_hosts WHERE host='new-site.example'")
+
+
+# ---- a panel is paid for only when the tracker will keep it ----
+
+@pytest.mark.parametrize("mode", ["off", "propose", "outside_scope", "auto"])
+def test_a_panel_before_a_spend_proposal_is_only_paid_for_when_it_can_be_stored(tracker, mode, tmp_path, monkeypatch):
+    # Arrange
+    monkeypatch.syspath_prepend(str(config.ROOT / "agent" / "tests"))
+    from test_panel import FakeAsker, PanelChain, panel, run
+
+    def call(method, path, body=None):
+        response = tracker.request(method, path, headers=GAFFER, json=body)
+        return response.status_code, response.json()
+
+    monkeypatch.setattr(run, "call", call)
+    monkeypatch.setattr(run, "STATE", tmp_path)
+    tracker.post("/api/agent/budget", json={"weekly_usd": 100}).raise_for_status()
+    if mode == "outside_scope":
+        tracker.patch("/api/projects/pailpal", json={"revenue_model": "none"}).raise_for_status()
+        tracker.post("/api/agent/scope", json={"focus": "earning"}).raise_for_status()
+    else:
+        protect(tracker, mode)
+    run_id = call("POST", "/api/agent/runs", {})[1]["id"]
+    asker = FakeAsker(costs={"claude": 0.05})
+
+    # Act: the documented order, the panel first and then the proposal that rests on it
+    result = panel.run_panel("decision:pailpal", "What would a £10 trial bring?", dict(panel.SPEND_LINES), {},
+                             run_id=run_id, chain=PanelChain({"claude": ("ready", "")}), asker=asker)
+    trial = tracker.post("/api/projects/pailpal/spend", headers=GAFFER,
+                         json={**AD, "amount_gbp": 10, "panel_id": result.panel_id})
+
+    # Assert
+    spent = tracker.get("/api/agent/budget").json()["spent_week_usd"]
+    if mode in ("auto", "propose"):
+        assert result.stored and (len(asker.calls), spent) == (3, 0.15)
+        assert trial.status_code == 201 and trial.json()["item"]["panel_id"] == result.panel_id
+    else:
+        assert (result.stored, result.exit_code, len(asker.calls), spent) == (False, 3, 0, 0)
+        assert result.why_not_stored.startswith("no permission for decision:pailpal: ")
+
+
+@pytest.mark.parametrize("subject, project, expected", [
+    ("forecast:pailpal:2026-12", None, 403), ("demand:garden", "pailpal", 403),
+    ("decision:pailpal", None, 201), ("decision:minigame", "pailpal", 201),
+])
+def test_the_eligibility_answer_and_storage_agree_in_propose_mode(tracker, subject, project, expected):
+    protect(tracker, "propose")
+    body = {"subject": subject, "project": project,
+            "views": [{"engine": "test", "lines": {"views": {"low": 1, "expected": 2, "high": 3}}}]}
+
+    asked = tracker.get("/api/panels/eligibility", headers=GAFFER,
+                        params={k: body[k] for k in ("subject", "project") if body[k]}).json()
+    stored = tracker.post("/api/panels", headers=GAFFER, json=body)
+
+    assert stored.status_code == expected
+    assert asked["allowed"] is (expected == 201) and bool(asked["why"]) is (expected == 403)
+
+
+# ---- two decisions at once ----
+
+def overlap(monkeypatch, check, first, second):
+    """Run `first` until it has read the action (`check` is called), give `second` the chance to land, then let
+    `first` go on. Returns both responses."""
+    read, landed = threading.Event(), threading.Event()
+    original = getattr(agent_logic, check)
+
+    def paused(*args, **kwargs):
+        if not read.is_set():
+            read.set()
+            landed.wait(0.5)                         # times out when `second` has to wait for `first`, as it should
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(agent_logic, check, paused)
+    with ThreadPoolExecutor(2) as pool:
+        slow = pool.submit(first)
+        assert read.wait(5)
+        fast = pool.submit(second)
+        fast.add_done_callback(lambda _: landed.set())
+        return slow.result(20), fast.result(20)
+
+
+def test_an_overlapping_approval_cannot_overturn_a_rejected_demand_review(tracker, monkeypatch):
+    _, trial = started_test(tracker)
+    path = f"/api/demand/tests/{trial['id']}"
+    body = {"visits": 400, "signups": 1, "verdict": "kill", "why": "Too few joined"}
+    action = f"/api/actions/{tracker.post(path + '/review', headers=GAFFER, json=body).json()['action_id']}"
+
+    approved, rejected = overlap(monkeypatch, "check_decision", lambda: tracker.post(action + "/approve"),
+                                 lambda: tracker.post(action + "/reject"))
+
+    assert sorted((approved.status_code, rejected.status_code)) == [200, 409]
+    assert tracker.get(path).json()["status"] == ("kill" if approved.is_success else "running")
+
+
+def test_starting_an_approved_action_cannot_overturn_a_rejection(tracker, monkeypatch):
+    made = tracker.post("/api/actions", headers=GAFFER, json={"title": "Post it", "project": "pailpal",
+                                                              "kind": "launch", "risk": "approval"}).json()
+    action = f"/api/actions/{made['id']}"
+    tracker.post(action + "/approve").raise_for_status()
+
+    started, rejected = overlap(
+        monkeypatch, "check_change", lambda: tracker.patch(action, headers=GAFFER, json={"status": "running"}),
+        lambda: tracker.post(action + "/reject"))
+
+    assert sorted((started.status_code, rejected.status_code)) == [200, 409]
+
+
+# ---- the owner hears about demand proposals ----
+
+def test_each_new_demand_proposal_is_announced_once(tracker, monkeypatch):
+    posts = []
+    monkeypatch.setattr(notify, "post", posts.append)
+    _, path, page = validation_page(tracker)
+
+    for _ in range(2):
+        tracker.patch(path, headers=GAFFER, json=page).raise_for_status()
+    starts, posts[:] = list(posts), []
+    sql(tracker, "UPDATE demand_tests SET status='running', page_url=?, started_on=?, ends_on=?",
+        (page["page_url"], shift(db.today(), -7), db.today()))
+    for _ in range(2):
+        tracker.post(path + "/review", headers=GAFFER, json={
+            "visits": 400, "signups": 1, "verdict": "kill", "why": "Too few joined"}).raise_for_status()
+
+    assert len(starts) == len(posts) == 1
+    assert "Start validation test" in starts[0] and "Record kill for validation test" in posts[0]

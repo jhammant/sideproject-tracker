@@ -24,6 +24,7 @@ running instance: every response below was copied from one (a small demo databas
   operator-only (`403` for Gaffer). Spending approvals still require `X-Owner-Key`. The operator-only routes and protected fields are listed in `app/access.py`.
   Ordinary project writes, including MCP tasks, sessions, panels, Mac sync, spend records and demand test
   edits, require an in-scope project in `auto` mode. In `propose` mode, submit a proposed action for approval.
+  A panel that supports a spend proposal (`decision:` or `spend:`) is also accepted in `propose` mode.
   Reassignment checks both projects. Mac sync skips individual protected matches. Planning deletes,
   chat and manual demand collection are operator-only. Chat and both manual demand routes require
   authentication even on loopback. Scheduled demand drafting uses the same provider budget. Gaffer may add to a recorded run cost. Only the operator can correct it downward. Actions record the creating credential as `actor` (`owner` or `gaffer`).
@@ -142,7 +143,7 @@ The agent catalogue excludes operator tools and calling a hidden name directly r
 | POST | `/api/spend/{id}/review` | Close a trial that ran (on its last day, or once stopped): plan against actual on every line, kept on the item and as an experiment (channel `paid`), posted to Discord |
 | POST | `/api/panels` | Store a model panel (several engines' blind views on one forecast); the combined median, low, high, spread and "models disagree" per line are worked out here. See Model panel |
 | GET | `/api/panels` | Panels, newest first (`subject`, `project`, `limit`); `subject=spend:<id>` also finds the panel attached to that spend item |
-| GET | `/api/panels/eligibility?project={slug}` | Gaffer checks this before requesting a forecast. Only an in-scope project in `auto` mode returns `allowed: true`. An unknown project returns `404`. |
+| GET | `/api/panels/eligibility?subject=&project=` | May Gaffer store a panel on this subject: `{"allowed", "why"}`. Gaffer checks before paying for one. In `propose` mode the evidence for a spend proposal (`decision:`, `spend:`) is allowed and a forecast is not. `off` and out-of-scope projects refuse both. An unknown project returns `404` |
 | GET | `/api/panels/{id}` | One panel with its data pack |
 | POST | `/api/panels/{id}/score` | What happened per line (`{"actuals": {"visits": 140}}`): each view's error, the absolute log ratio |
 | GET | `/api/panels/track-record` | Per engine: mean error and count over every scored line |
@@ -4033,6 +4034,7 @@ The tracker works out the combined figures itself, so the numbers the owner read
   the view. At most 12 views and 40 lines a view; a line's name is letters, digits, `_ . : -`. `skipped` takes
   objects or `"engine: why"` strings; `dropped` (views that timed out or answered with bad JSON) is listed with
   them as `"dropped: <why>"`. `cost_usd` is the sum of the views' costs when left out.
+  Line figures and costs above 1,000,000,000,000 are refused (`422`).
 - Unknown top-level fields are ignored (named in `ignored_fields`), so a newer runner's richer panel is still
   stored; `combined` and `diversity` sent by the runner are worked out again here (`recomputed`). Every problem with
   the views is named in one `422`.
@@ -4331,7 +4333,7 @@ is live, `PATCH /api/demand/tests/{id}` with `page_url` and `started_on`:
   reviewed at once.
 
 On a `propose` project Gaffer submits exactly those two fields together. The response is `202` with an
-`action_id`. The operator approves or rejects the immutable `demand_start` action on the Gaffer page.
+`action_id`. A new proposal is announced on Discord like any other. A retry is not. The operator approves or rejects the immutable `demand_start` action on the Gaffer page.
 Until approval, the host stays unattached and the test stays `building`. Approval checks the host, date and
 project permissions again. If the date has passed, reject the proposal and submit a fresh one or set the
 date directly as operator. Identical retries return the same ID. A different pending start returns `409`.

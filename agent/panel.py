@@ -24,7 +24,8 @@ AGENT_PANEL_VIEW_BUDGET_USD and never more than its share of what is left of the
 own weekly owner budget. Every view reserves headroom on the tracker before dispatch and reconciles afterwards.
 
 Exit codes: 0 stored on the tracker; 1 no view answered (nothing stored); 2 bad input; 3 the portfolio's or the
-site's weekly budget has too little left; 4 answered but the tracker did not store it (kept in state/panels/).
+site's weekly budget has too little left, or the tracker would not store a panel on this project (asked before any
+model is paid for); 4 answered but the tracker did not store it (kept in state/panels/).
 
 The monthly forecasts that follow the portfolio pass on the first days of a month are monthly() below; the weekly
 demand radar's panels are in radar.py.
@@ -707,6 +708,18 @@ def size_views(views: list[View], left: float | None) -> tuple[list[View], float
     return [replace(view, budget=each) if view.engine.harness == "claude-code" else view for view in views], each, ""
 
 
+def no_permission(subject: str, project: str | None) -> str:
+    """Why the tracker would refuse to store this panel, or ''. Asked before any model is paid for."""
+    query = urllib.parse.urlencode({"subject": subject, **({"project": project} if project else {})})
+    status, answer = run.call("GET", f"/api/panels/eligibility?{query}")
+    answer = answer if isinstance(answer, dict) else {}
+    if status != 200:
+        return f"could not check permission for {subject} (HTTP {status}: {run.refused_why(answer)})"
+    if answer.get("allowed") is not True:
+        return f"no permission for {subject}: {answer.get('why') or 'the tracker did not say why'}"
+    return ""
+
+
 def run_panel(subject: str, question: str, lines: dict, pack: dict, *, run_id: int | None = None,
               project: str | None = None, chain=None, asker=None, timeout: float | None = None,
               today: str | None = None, log_cost: bool = True, left_usd: float | None = None) -> Result:
@@ -719,13 +732,10 @@ def run_panel(subject: str, question: str, lines: dict, pack: dict, *, run_id: i
     pack, left_out = without_case(pack)
     pack, question = scrubbed(pack, secrets), run.redact(question, secrets)
     result = Result(subject, question, lines, left_out=left_out)
-    if subject.startswith("forecast:"):
-        slug = project_of(subject)
-        status, permission = run.call("GET", f"/api/panels/eligibility?project={slug}")
-        if status != 200 or not isinstance(permission, dict) or permission.get("allowed") is not True:
-            result.why_not_stored = f"no permission to forecast {slug}" if status == 200 else (
-                f"could not check forecast permission for {slug} (HTTP {status})")
-            result.exit_code = 3
+    project = project_of(subject, project)
+    if project or subject.startswith("spend:"):
+        if why := no_permission(subject, project):
+            result.why_not_stored, result.exit_code = why, 3
             return result
     if left_out:
         run.say(f"panel {subject}: took the business case out of the data pack ({', '.join(left_out)}): the models "
@@ -770,7 +780,6 @@ def run_panel(subject: str, question: str, lines: dict, pack: dict, *, run_id: i
                                                        "summary": f"Model panel for {subject}"})
     result.combined = combine(result.answers, lines)
     result.diversity = diversity(result.answers)
-    project = project_of(subject, project)
     body = body_of(result, pack, run_id, project)
     stamp = run.utc_now().strftime("%Y%m%dT%H%M%SZ")
     if not result.combined:

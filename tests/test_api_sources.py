@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app import config, db  # noqa: E402
 from app.api import sources as sources_api  # noqa: E402
+from app.collectors import pulse  # noqa: E402
 from app.logic.util import get_setting, shift  # noqa: E402
 
 
@@ -444,3 +445,30 @@ def test_old_pulse_totals_can_be_recovered_from_individual_labels(client, first,
     assert sources["total_gbp"] == sources["unattributed_gbp"] == expected
     assert page["last_30d"] == overview["revenue"]["last_30d"] == expected
     assert sum(row["gbp"] for row in page["unattributed"]) == expected
+
+
+def test_pulse_keeps_the_part_of_a_penny_a_feed_did_not_place(client, tmp_path, monkeypatch):  # noqa: F811
+    # Arrange: thirty days of £0.01, of which the feed places £0.006 on a tracked site
+    folder = tmp_path / "pulse"
+    (folder / "days").mkdir(parents=True)
+    monkeypatch.setattr(config, "PULSE_DIR", folder)
+    for ago in range(1, 31):
+        day = shift(db.today(), -ago)
+        (folder / "days" / f"{day}.json").write_text(json.dumps(
+            {"day": day, "revenue": {"adsense": {"gbp": 0.01, "by_site": {"pailpal.example": 0.006}}}}))
+
+    # Act
+    collected = client.post("/api/collect/pulse").json()
+    page, sources = client.get("/api/revenue").json(), client.get("/api/sources").json()["revenue"]
+
+    # Assert
+    assert collected["ok"]
+    assert page["last_30d"] == sources["total_gbp"] == 0.30
+    assert (sources["attributed_gbp"], sources["unattributed_gbp"]) == (0.18, 0.12)
+    assert page["sources"] == [{"source": "adsense", "gbp": 0.30}]
+
+
+def test_pulse_does_not_invent_a_remainder_from_floating_point_noise():
+    revenue = pulse.parse_revenue({"adsense": {"gbp": 0.3, "by_site": {"a.example": 0.1, "b.example": 0.2}}})
+
+    assert revenue.labels == {}

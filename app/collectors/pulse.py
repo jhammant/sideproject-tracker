@@ -131,7 +131,8 @@ def _block(name: str, node, out: Revenue, depth: int) -> None:
     if pounds is None:
         return
     rest = pounds - by_host
-    if abs(rest) >= 0.005 or (site_map is None and "gbp" in totals):
+    # Keep even part of a penny: a small daily remainder adds up. Only floating point noise is dropped.
+    if not math.isclose(pounds, by_host, rel_tol=1e-9, abs_tol=1e-9) or (site_map is None and "gbp" in totals):
         out.labels[name] = out.labels.get(name, 0.0) + rest
 
 

@@ -18,6 +18,8 @@ APPROVERS = ("owner", "api", "limit")   # the console's own page, any other call
 def decide(conn: sqlite3.Connection, action_id: int, decision: str, note: str = "", approver: str = "owner") -> dict:
     """Approve or reject an action (decision 'approve' | 'reject'). Raises Refused (409) when its status does not
     allow it. `approver` is recorded on an approval. Returns the action as stored after the decision."""
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")      # read the status only once no other decision can change it
     found = agent.action(conn, action_id)
     agent.check_decision(found, decision)
     status = "approved" if decision == "approve" else "rejected"

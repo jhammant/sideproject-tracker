@@ -23,7 +23,7 @@ from datetime import date
 
 from .. import analytics_store, config, db
 from . import campaigns, channels, portfolio as portfolio_logic
-from .util import pct_change, shift, span
+from .util import PROJECT_RANGE_SQL, pct_change, shift, span
 
 EARNING_MODELS = ("ads", "subscriptions", "one-off", "affiliate")
 MODEL_WORDS = {"ads": "ads", "subscriptions": "subscriptions", "one-off": "one-off payments", "affiliate": "affiliate links"}
@@ -241,9 +241,9 @@ def merge_search(found: list[tuple[str, dict]]) -> dict | None:
 def revenue_days(conn: sqlite3.Connection, start: str, end: str) -> dict:
     """project id -> day -> pounds, for the days a revenue figure exists."""
     out: dict = {}
-    for r in db.rows(conn, """
+    for r in db.rows(conn, f"""
             SELECT project_id, day, value FROM project_metrics
-            WHERE metric = 'revenue_gbp' AND day BETWEEN ? AND ?""", (start, end)):
+            WHERE metric = 'revenue_gbp' AND day BETWEEN ? AND ? AND value {PROJECT_RANGE_SQL}""", (start, end)):
         out.setdefault(r["project_id"], {})[r["day"]] = r["value"] or 0.0
     return out
 

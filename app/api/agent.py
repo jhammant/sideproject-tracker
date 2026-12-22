@@ -279,6 +279,7 @@ def create_action(body: schemas.ActionCreate, background: BackgroundTasks, conn=
 
 @router.patch("/actions/{action_id}")
 def change_action(action_id: int, body: schemas.ActionPatch, background: BackgroundTasks, conn=Conn):
+    conn.execute("BEGIN IMMEDIATE")          # a rejection that lands first must be seen here
     found = action_or_404(conn, action_id)
     if found["kind"] in radar_tests.APPROVAL_KINDS:
         raise HTTPException(409, "a demand proposal may only be approved or rejected as proposed")

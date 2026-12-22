@@ -1,6 +1,6 @@
 // #/sources  Where the numbers come from: each collector's last run, and what is not connected yet.
 import { h } from '../dom.js';
-import { num, money, ago, time, plural } from '../format.js';
+import { num, money, pennies, ago, time, plural } from '../format.js';
 import { api } from '../api.js';
 import { projects as loadProjects, projectOptions } from '../store.js';
 import { pageHead, block, empty, chip, toast, notice, copyButton, select, attempt } from '../ui.js';
@@ -70,7 +70,8 @@ export async function render(ctx) {
   // Money the pulse collector read but could not put on a project.
   const rev = data.revenue;
   const mapped = (rev && rev.map) || {};
-  const loose = rev ? rev.unattributed.filter((u) => u.gbp || mapped[u.label]) : [];
+  const amounts = rev ? pennies(rev.unattributed, rev.unattributed_gbp) : [];
+  const loose = rev ? rev.unattributed.filter((u) => amounts.includes(u) || mapped[u.label]) : [];
   const other = rev ? Object.entries(rev.other_currencies || {}) : [];
   const mapTo = (label) => select([['', 'No project'], ...projectOptions(projects)], mapped[label] || '', {
     'aria-label': `Project that ${label} belongs to`, class: 'select-small', dataset: { fk: `map-${label}` },

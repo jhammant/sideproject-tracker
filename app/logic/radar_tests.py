@@ -351,8 +351,9 @@ def check_start(test: dict, page: str, started_on: str, today: str, from_console
                            "the console")
 
 
-def propose_start(conn: sqlite3.Connection, test: dict, project: dict, values: dict) -> dict:
-    """Validate a launch without attaching its host or starting the clock before approval."""
+def propose_start(conn: sqlite3.Connection, test: dict, project: dict, values: dict) -> tuple[dict, bool]:
+    """Validate a launch without attaching its host or starting the clock before approval. Returns the answer and
+    whether this made a new proposal (False for a retry)."""
     check_scope(conn, project, "agent")
     if set(values) != {"page_url", "started_on"}:
         raise Refused(403, "propose a start with just page_url and started_on together")
@@ -365,13 +366,13 @@ def propose_start(conn: sqlite3.Connection, test: dict, project: dict, values: d
     if pending:
         if pending["page_url"] != page or pending["started_on"] != day:
             raise Refused(409, "a different start already awaits approval for this test")
-        return {"action_id": pending["action_id"]}
+        return {"action_id": pending["action_id"]}, False
     action_id = insert(conn, "actions", {
         "project_id": project["id"], "title": f"Start validation test #{test['id']} on {day} for {host}",
         "detail": f"Attach {host} to this project and count visits for {test['days']} days.\n\nPage URL `{page}`",
         "kind": START_KIND, "author": "agent", "risk": "approval", "status": "proposed", "created_at": db.now()})
     insert(conn, "demand_start_requests", {"action_id": action_id, "test_id": test["id"], **values})
-    return {"action_id": action_id}
+    return {"action_id": action_id}, True
 
 
 def change(conn: sqlite3.Connection, test: dict, values: dict, from_console: bool, today: str | None = None) -> dict:
@@ -473,8 +474,9 @@ def prepare_review(conn: sqlite3.Connection, test: dict, body: dict, today: str)
     return filed
 
 
-def propose_review(conn: sqlite3.Connection, test: dict, project: dict, body: dict) -> dict:
-    """Keep the validated figures separate from the approval text. A retry cannot replace a pending verdict."""
+def propose_review(conn: sqlite3.Connection, test: dict, project: dict, body: dict) -> tuple[dict, bool]:
+    """Keep the validated figures separate from the approval text. A retry cannot replace a pending verdict. Returns
+    the answer and whether this made a new proposal."""
     check_scope(conn, project, "agent")
     filed = prepare_review(conn, test, body, db.today())
     # A new explicit submission may replace a rejected verdict. The runner waits for changed terms.
@@ -485,7 +487,7 @@ def propose_review(conn: sqlite3.Connection, test: dict, project: dict, body: di
         previous = json.loads(pending["review"])
         if any(previous[k] != filed[k] for k in ("verdict", "visits", "signups", "preorders", "cost_gbp", "why")):
             raise Refused(409, "a different review already awaits approval for this test")
-        return {"action_id": pending["action_id"], "verdict": filed["verdict"]}
+        return {"action_id": pending["action_id"], "verdict": filed["verdict"]}, False
     title = f"Record {filed['verdict']} for validation test #{test['id']} ending {test['ends_on']}"
     detail = (f"{filed['signups']} of {filed['visits']} visitors joined ({filed['figures']}). "
               + (f"{filed['preorders']} pre-orders. " if filed["preorders"] is not None else "")
@@ -494,7 +496,7 @@ def propose_review(conn: sqlite3.Connection, test: dict, project: dict, body: di
                        "title": title, "detail": detail, "kind": REVIEW_KIND, "author": "agent",
                        "risk": "approval", "status": "proposed", "created_at": db.now()})
     insert(conn, "demand_review_requests", {"action_id": action_id, "test_id": test["id"], "review": json.dumps(filed)})
-    return {"action_id": action_id, "verdict": filed["verdict"]}
+    return {"action_id": action_id, "verdict": filed["verdict"]}, True
 
 
 def supersede_requests(conn: sqlite3.Connection, test_id: int) -> None:
