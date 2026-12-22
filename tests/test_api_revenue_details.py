@@ -1,4 +1,5 @@
 """Revenue against the target, families, archiving, the agent filling in details, rollouts and domain renewals."""
+import json
 import sys
 from pathlib import Path
 
@@ -504,3 +505,37 @@ def test_the_weekly_message_says_cost_unknown_when_last_weeks_charges_overflowed
     # Assert
     assert card["weeks"][1]["agent_cost_usd"] is None and card["weeks"][1]["unpriced_runs"] == 0
     assert notify.agent_line(card).startswith("Agent last week: cost unknown over 2 runs")
+
+
+@pytest.mark.parametrize("amounts, expected", [
+    ({"pailpal": 0.006, "minigame": 0.006}, {"pailpal": 50.0, "minigame": 50.0}),
+    ({"pailpal": 0.1, "minigame": 0.2, "third": -0.3}, {"pailpal": None, "minigame": None, "third": None}),
+])
+def test_shares_come_from_the_unrounded_amounts_and_only_when_there_is_a_total_to_share(client, amounts, expected):
+    client.post("/api/projects", json={"name": "Third", "slug": "third", "status": "live"}).raise_for_status()
+    for slug, gbp in amounts.items():
+        put_revenue(client, slug, {1: gbp})
+
+    rows = client.get("/api/revenue").json()["projects"]
+
+    assert {r["slug"]: r["share_pct"] for r in rows if r["slug"] in expected} == expected
+
+
+@pytest.mark.parametrize("on_product, on_no_project, ads, paid", [
+    (50, -30, 0, 20), (50, -30, 7, 20), (50, 30, 7, 80), (0, -30, 7, -30),
+])
+def test_payments_and_refunds_on_no_project_are_never_shown_as_ad_money(client, on_product, on_no_project, ads, paid):
+    client.post("/api/projects", json={"name": "Seller", "slug": "seller", "status": "live",
+                                       "revenue_model": "subscriptions"}).raise_for_status()
+    put_revenue(client, "seller", {1: on_product})
+    put_revenue(client, "pailpal", {1: ads})
+    entry = {"input_count": 3, "attributed_gbp": on_product + ads, "unattributed_gbp": on_no_project,
+             "unattributed": {"stripe:SHARED:unattributed": on_no_project},
+             "sources": {"stripe:SHARED": on_product + on_no_project, "adsense": ads}}
+    sql(client, "INSERT INTO settings(key, value) VALUES('pulse_revenue', ?)",
+        (json.dumps({shift(db.today(), -1): entry}),))
+
+    page = client.get("/api/revenue").json()
+
+    assert page["last_30d"] == on_product + on_no_project + ads
+    assert (page["paid"]["last_30d"], page["paid"]["ads_last_30d"]) == (paid, ads)

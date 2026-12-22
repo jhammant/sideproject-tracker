@@ -193,13 +193,16 @@ def paid_funnel(portfolio: dict, per_project_30d: dict, ever: set) -> list[dict]
     return rows
 
 
-def paid_totals(conn: sqlite3.Connection, paid_models: float, start: str, end: str, funnel: list[dict],
-                total: float | None) -> dict:
+def paid_totals(conn: sqlite3.Connection, paid_models: float, refunded: float, start: str, end: str,
+                funnel: list[dict], total: float | None) -> dict:
     """Money from paying customers against money from ads. Until a payments feed is connected the first is not
-    known, and it is never shown as zero pounds. `paid_models`: what the products a customer pays for took. The portfolio total includes unassigned ads and payments."""
+    known, and it is never shown as zero pounds. `paid_models`: what the products a customer pays for took,
+    `refunded`: Stripe refunds on no project (zero or below), which that figure lacks. The larger figure wins because
+    each can miss money: Stripe what was typed in by hand, the products a payment to an ad site or to no project.
+    The portfolio total includes unassigned ads and payments."""
     from_payments = sum(gbp for name, gbp in source_sums(conn, start, end).items() if name.startswith("stripe"))
     connected = "Stripe" not in portfolio_logic.revenue_not_connected(conn)
-    paid = round(max(from_payments, paid_models), 2)
+    paid = round(max(from_payments, paid_models + refunded), 2)
     return {"connected": connected, "last_30d": paid if (connected or paid) else None,
             "ads_last_30d": round(total - paid, 2) if total is not None else None, "funnel": funnel}
 
@@ -257,7 +260,7 @@ def summary(conn: sqlite3.Connection, today: str | None = None) -> dict:
     ever = {r["project_id"] for r in conn.execute(
         f"SELECT DISTINCT project_id FROM project_metrics WHERE metric = 'revenue_gbp' AND value {PROJECT_RANGE_SQL}")}
 
-    rows = []
+    rows, took_30d = [], {}
     families: dict = {}
     total = paid_models = 0.0                       # summed from the unrounded amounts, and rounded once at the end
     for p in portfolio["projects"]:
@@ -266,6 +269,7 @@ def summary(conn: sqlite3.Connection, today: str | None = None) -> dict:
             continue
         took, took_this_month = last.get(p["id"]) or 0.0, this_month.get(p["id"]) or 0.0
         total += took
+        took_30d[p["slug"]] = took
         paid_models += took if p["revenue_model"] in PAID_MODELS else 0.0
         name = p.get("category") or NO_CATEGORY
         family = families.setdefault(name, {"category": name, "projects": 0, "last_30d": 0.0, "month_to_date": 0.0})
@@ -287,8 +291,9 @@ def summary(conn: sqlite3.Connection, today: str | None = None) -> dict:
             "monthly_cost": p["monthly_cost"],
         })
     rows.sort(key=lambda r: (-(r["last_30d"] or 0), not r["connected"], r["name"].lower()))
+    shown_total = round(total, 2)                   # amounts that cancel out leave noise, which is no total to share
     for r in rows:
-        r["share_pct"] = round(r["last_30d"] / total * 100, 1) if total and r["last_30d"] else None
+        r["share_pct"] = round(took_30d[r["slug"]] / total * 100, 1) if shown_total and r["last_30d"] else None
 
     for family in families.values():
         family.update(last_30d=round(family["last_30d"], 2), month_to_date=round(family["month_to_date"], 2))
@@ -306,6 +311,8 @@ def summary(conn: sqlite3.Connection, today: str | None = None) -> dict:
         for currency, amount in entry["other_currencies"].items():
             other[currency] = round(other.get(currency, 0.0) + amount, 2)
 
+    off_project = sum(amount for label, amount in loose.items() if label.startswith("stripe"))
+
     dates = span(yesterday, SERIES_DAYS)
     days = by_day(conn, dates[0], yesterday)
     costs = portfolio_logic.totals(conn, portfolio)["monthly_cost"]
@@ -314,8 +321,8 @@ def summary(conn: sqlite3.Connection, today: str | None = None) -> dict:
         "monthly_cost": costs,
         "after_costs_30d": round(head["last_30d"] - costs, 2) if head["last_30d"] is not None and costs is not None else None,
         "projects": rows,
-        "paid": paid_totals(conn, paid_models, shift(today, -30), yesterday, paid_funnel(portfolio, last, ever),
-                            total=head["last_30d"]),
+        "paid": paid_totals(conn, paid_models, min(0.0, off_project), since, yesterday,
+                            paid_funnel(portfolio, last, ever), total=head["last_30d"]),
         "categories": sorted(families.values(), key=lambda f: (-f["last_30d"], f["category"].lower())),
         "sources": by_source(conn, since, yesterday),
         "unattributed_gbp": round(unattributed, 2),

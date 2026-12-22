@@ -246,12 +246,13 @@ def store(conn: sqlite3.Connection, body: dict) -> dict:
         if not project:
             problems.append(f"project: no project with the slug '{body['project']}'")
     views = [v for v in views if v]
-    cost = body.get("cost_usd")
-    if cost is None:
-        total = sum_numbers(v["cost_usd"] for v in views)
-        cost = round(total, 4) if total is not None else None
-    if cost is not None and not valid_number(cost):
+    cost, total = body.get("cost_usd"), sum_numbers(v["cost_usd"] for v in views)
+    if total is not None and not valid_number(total):          # whatever total the request gives itself
         problems.append(f"cost_usd: the views cost more than {MAX_VALUE:,} in all")
+    elif cost is None:
+        cost = round(total, 4) if total is not None else None
+    elif not valid_number(cost):
+        problems.append(f"cost_usd: at most {MAX_VALUE:,}")
     if problems:
         raise Invalid(problems)
     if access.actor.get() == "gaffer" and (why := refusal(conn, subject, project)):
@@ -275,6 +276,12 @@ def check_panel_write(conn: sqlite3.Connection, found: dict, *, proposal: bool =
     for project in (db.row(conn, "SELECT * FROM projects WHERE id = ?", (found["project_id"],)),
                     *(subject_project(conn, subject) for subject in subjects)):
         agent.check_write(conn, project, proposal=proposal)
+
+
+def behind_approved_trial(conn: sqlite3.Connection, found: dict) -> bool:
+    """Does a trial the operator approved rest on this panel? Scoring it is then part of that trial's review."""
+    return db.row(conn, "SELECT id FROM spend_items WHERE (panel_id = ? OR id = ?) AND approved_gbp IS NOT NULL",
+                  (found["id"], found["item_id"])) is not None
 
 
 def attach(conn: sqlite3.Connection, panel_id: int, item_id: int) -> None:
@@ -437,7 +444,7 @@ def score(conn: sqlite3.Connection, panel_id: int, actuals: dict, evidence: str 
     """POST /api/panels/{id}/score: what happened, per line. Merged with earlier actuals (the newest figure for a
     line wins); every view is scored again. Lines the panel does not have are listed in `unknown_lines`."""
     found = row(conn, panel_id)
-    check_panel_write(conn, found)
+    check_panel_write(conn, found, proposal=behind_approved_trial(conn, found))
     combined = loaded(found["combined"], {})
     problems, known, unknown = [], {}, []
     if not isinstance(actuals, dict) or not actuals:

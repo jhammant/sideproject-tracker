@@ -131,8 +131,9 @@ def _block(name: str, node, out: Revenue, depth: int) -> None:
     if pounds is None:
         return
     rest = pounds - by_host
-    # Keep even part of a penny: a small daily remainder adds up. Only floating point noise is dropped.
-    if not math.isclose(pounds, by_host, rel_tol=1e-9, abs_tol=1e-9) or (site_map is None and "gbp" in totals):
+    # Keep even part of a penny: a small daily remainder adds up. Only floating point noise is dropped, so the
+    # relative tolerance is a few dozen times a float's own precision and is no more than a penny at a trillion pounds.
+    if not math.isclose(pounds, by_host, rel_tol=1e-14, abs_tol=1e-9) or (site_map is None and "gbp" in totals):
         out.labels[name] = out.labels.get(name, 0.0) + rest
 
 
@@ -226,7 +227,7 @@ def recurring(revenue, day: str) -> dict | None:
 
 
 def _add_hosts(out: Revenue, name: str, site_map: dict, scale: float) -> float:
-    added = 0.0
+    added = []
     for raw, value in site_map.items():
         amount = _money(value, scale)
         if amount is None:
@@ -237,8 +238,8 @@ def _add_hosts(out: Revenue, name: str, site_map: dict, scale: float) -> float:
             out.hosts[host] = out.hosts.get(host, 0.0) + amount
         else:
             out.labels[f"{name}:{raw}"] = out.labels.get(f"{name}:{raw}", 0.0) + amount
-        added += amount
-    return added
+        added.append(amount)
+    return math.fsum(added)
 
 
 def _slugish(text) -> str:

@@ -22,9 +22,12 @@ running instance: every response below was copied from one (a small demo databas
 - The agent credential can read, record actions, propose work, update tasks and report runs. Operator
   settings, project authority, budgets, pause/resume, scope, delegated limits and approval decisions are
   operator-only (`403` for Gaffer). Spending approvals still require `X-Owner-Key`. The operator-only routes and protected fields are listed in `app/access.py`.
-  Ordinary project writes, including MCP tasks, sessions, panels, Mac sync, spend records and demand test
+  Ordinary project writes, including MCP tasks, sessions, panels, Mac sync and demand test
   edits, require an in-scope project in `auto` mode. In `propose` mode, submit a proposed action for approval.
   A panel that supports a spend proposal (`decision:` or `spend:`) is also accepted in `propose` mode.
+  Approving a spend trial covers running it, so in `propose` mode the agent may record its actuals and readings, log
+  changes within the approval, stop it, review it and score its panel. It may also stop (withdraw) a proposal that
+  still waits. Projects that are `off` or out of scope refuse all of these.
   Reassignment checks both projects. Mac sync skips individual protected matches. Planning deletes,
   chat and manual demand collection are operator-only. Chat and both manual demand routes require
   authentication even on loopback. Scheduled demand drafting uses the same provider budget. Gaffer may add to a recorded run cost. Only the operator can correct it downward. Actions record the creating credential as `actor` (`owner` or `gaffer`).
@@ -137,7 +140,7 @@ The agent catalogue excludes operator tools and calling a hidden name directly r
 | POST | `/api/spend/{id}/actual` | Record the total spent on an item so far (`{"actual_gbp", "evidence"}`); it can only rise. Over the approved amount freezes the project |
 | POST | `/api/spend/{id}/log` | A management change within what the owner approved (`409` beyond it), or a daily reading |
 | POST | `/api/spend/{id}/pause` | Operator only. Pause an item. |
-| POST | `/api/spend/{id}/stop` | Stop an item for good (worker project restrictions apply) |
+| POST | `/api/spend/{id}/stop` | Stop an item for good. Gaffer may in `auto` and `propose` projects, not in `off` or out-of-scope ones |
 | POST | `/api/spend/{id}/resume` | the owner only: ask to resume a paused item. `202` with an approval action; headroom is checked now and again when they approve |
 | POST | `/api/spend/{id}/live` | the owner only: the approved trial is set up and live on the platform. `202` with an approval action |
 | POST | `/api/spend/{id}/review` | Close a trial that ran (on its last day, or once stopped): plan against actual on every line, kept on the item and as an experiment (channel `paid`), posted to Discord |
@@ -170,7 +173,7 @@ The agent catalogue excludes operator tools and calling a hidden name directly r
 | PATCH | `/api/actions/{id}` | Change an action |
 | POST | `/api/actions/{id}/approve` | Operator only. Spending requires a configured `SP_OWNER_KEY` and the matching `X-Owner-Key`. An owner-setting request also needs the key when configured. |
 | POST | `/api/actions/{id}/reject` | Operator only. Reject a proposal. |
-| GET | `/api/agent/owners` | The projects that have an owner, most important first: `slug`, `name`, `agent_name` ("Gaffer · <Site>"), `stage`, `stage_source` (`auto` or `pinned`), `level`, `cadence`, `live_trial`, `due` (a run is owed by the cadence, or daily while a spend trial is live, and budget remains; `why_not_due` says why not), `last_run_at`, `weekly_budget_usd`, `spent_week_usd`, `remaining_usd`, `kill_on`, `charter_present` |
+| GET | `/api/agent/owners` | The projects that have an owner, most important first: `slug`, `name`, `agent_name` ("Gaffer · <Site>"), `stage`, `stage_source` (`auto` or `pinned`), `level`, `cadence`, `live_trial`, `due` (a run is owed by the cadence, or daily while a spend trial is live, budget remains and the project is in the agent's scope; `why_not_due` says why not), `last_run_at`, `weekly_budget_usd`, `spent_week_usd`, `remaining_usd`, `kill_on`, `charter_present` |
 | GET | `/api/projects/{slug}/owner` | The owner brief: `assigned` (its open agent-owned tasks, worked first), settings, charter, stage with its playbook and why, level with what it may do now, budget, running experiment, funnel (`visit`, `signup`, `checkout`, `paid`, `promo_click`, `cta_click` over the last 7 and 28 days, `null` where not measured), spend, `live_trial`, the last 10 `trial_reviews` from every site and the `calibration` of past trials (each `null` until the spend module exists), the model panel's `panel_track_record`, `radar_outcomes`, `agent_name` and what is waiting for the owner |
 | PATCH | `/api/projects/{slug}/owner` | `owner_enabled`, `stage` (pins it; `null` unpins), `level`, `cadence` (`daily`/`weekly`), `kill_on`, `channel`, `goal_metric`, `charter_md`, `charter_path`, `author`. What gives the owner more room (turning it on, level 2, a stage higher than the one in force, a later or removed kill date) answers `202` and proposes the change to the owner instead (`{field}_request`, posted to Discord); approving that action makes it. The rest is made at once and logged as an action |
 | POST | `/api/projects/{slug}/owner/outcome` | `{"kind": "merged"|"harm", "ref", "detail"}`. A merge's `ref` is a pull request on the project's GitHub repository (`422` otherwise) and counts once (`409` the second time); the third in a row with no harm asks the owner to confirm level 2 (`level_request`). Any harm withdraws that request and sends a level-2 owner back to level 1. `201` |
@@ -3375,8 +3378,9 @@ $3, stage 2 $8, stage 3 or 4 $15, on top of the agent's global caps (`GET /api/a
 
 Most important first: projects customers pay for, then other earning ones, then priority, then the further along.
 `due`: daily (or with a spend trial live, whatever the cadence), no owner run yet today; weekly, none yet this
-week; and budget remains, the agent is not off there and the project is live or building. `why_not_due` says why
-not (`""` when due).
+week; and budget remains, the agent is not off there, the project is in the agent's scope and it is live or building.
+`why_not_due` says why not (`""` when due). Starting a run for a project that is off or out of scope is a `403`, and
+a run already open there can reserve no more model calls (`409`).
 
 ### `GET /api/projects/{slug}/owner`
 
@@ -3585,7 +3589,9 @@ account can sell for several projects; the daily stats files split such an accou
 - `unattributed`: money that is on no project. From a split account that is `stripe:<ACCOUNT>:unattributed`
   (payments Stripe has no product for), and `stripe:<ACCOUNT>:<slug>` when the daily stats files name a project
   this app does not have. Either can be put on a project with `POST /api/sources/revenue-map`.
-- `paid.last_30d` is every Stripe pound, on a project or not, and `paid.ads_last_30d` is the rest of the total.
+- `paid.last_30d` is every Stripe pound, on a project or not, net of refunds, and `paid.ads_last_30d` is the rest
+  of the total.
+- `projects[].share_pct` is worked out from the unrounded amounts. It is `null` when the total rounds to £0.00.
 - `recurring`: monthly recurring revenue on the newest day that carried it, or `null` before Stripe is connected.
   `gbp`, `day`, `subscriptions` and `accounts` are always there. A split account adds `projects` (slug -> pounds
   a month), `products` (one row per Stripe product that has subscribers) and, when some of it is on no project,

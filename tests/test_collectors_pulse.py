@@ -297,3 +297,17 @@ def test_when_no_file_can_be_read_the_run_fails_clearly(conn, tmp_path, monkeypa
 
     with pytest.raises(common.CollectorError):
         pulse.collect(conn)
+
+
+@pytest.mark.parametrize("day, sites, rest", [
+    (1_000_000_000, [999_999_999.50], 0.50),                  # a real leftover beside a very large amount
+    (8.64, [8.638], 0.002),                                   # part of a penny
+    (0.3, [0.1, 0.2], None),                                  # 0.1 + 0.2 is not quite 0.3: noise, not money
+    (1_000_000.3, [1_000_000.1, 0.2], None),
+])
+def test_a_leftover_is_kept_whatever_the_size_of_the_feed_and_noise_is_not(day, sites, rest):
+    hosts = {f"site{n}.example": gbp for n, gbp in enumerate(sites)}
+
+    found = pulse.parse_revenue({"adsense": {"gbp": day, "by_site": hosts}})
+
+    assert found.labels == ({} if rest is None else {"adsense": pytest.approx(rest, abs=1e-6)})

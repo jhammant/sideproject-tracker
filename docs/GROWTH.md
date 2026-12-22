@@ -166,7 +166,8 @@ spending is off. Field lists: docs/API.md, "Spend".
 - During the week, without asking: record actuals and a daily reading, apply the stop rules, stop an item, and log
   each change within the approval (`POST /api/spend/{id}/log`: pause or resume an approved variant, keyword or
   placement; move the daily budget between approved variants). Until a platform is connected, each change is a
-  task for the owner. Never add copy or targeting, raise a cap or the total, or extend the window.
+  task for the owner. Never add copy or targeting, raise a cap or the total, or extend the window. This holds in a
+  project with `agent_mode: propose` too: the owner's approval of the trial covers running and reviewing it.
 - On its last day, or once stopped, file the review (`POST /api/spend/{id}/review`). Nothing else closes a trial.
 - Never set an envelope or the portfolio caps, never resume a paused item or mark a trial live, and never
   approve or edit a spend request: those are the owner's. A spend approval needs the owner's own key (`SP_OWNER_KEY`), and while

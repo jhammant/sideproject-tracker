@@ -181,7 +181,10 @@ def call_budget(conn, run: dict, run_limit: float | None = None) -> dict:
         left.append(policy["remaining_usd"])
     project = None
     if run["project_id"]:
-        project = conn.execute("SELECT slug FROM projects WHERE id=?", (run["project_id"],)).fetchone()[0]
+        found = db.row(conn, "SELECT * FROM projects WHERE id=?", (run["project_id"],))
+        project = found["slug"]
+        if policy["allowed"] and (why := owner_run_refusal(conn, found)):      # switched off or out of scope mid-run
+            policy = {**policy, "allowed": False, "why": why}
         stage = owner.settings(conn, run["project_id"])["stage"]
         left.append(owner.budget(conn, run["project_id"], stage, current_run=run["id"])["remaining_usd"])
     return {**policy, "owner_project": project, "call_remaining_usd": min(left) if left else None}
@@ -212,9 +215,19 @@ def check_scope(conn: sqlite3.Connection, project: dict | None, author: str) -> 
                            f"one-off or affiliate). {config.OWNER_REF} can widen the scope on the Agent page")
 
 
-def check_write_id(conn: sqlite3.Connection, project_id: int | None) -> None:
+def owner_run_refusal(conn: sqlite3.Connection, project: dict) -> str:
+    """Why no model money may go to this project's own run now, or ''. An owner run is always the agent's work,
+    whichever credential asks for it. 'propose' is no reason: such a run can still read and propose."""
+    try:
+        check_agent(conn, project, proposal=True)
+    except Refused as refused:
+        return refused.message
+    return ""
+
+
+def check_write_id(conn: sqlite3.Connection, project_id: int | None, *, proposal: bool = False) -> None:
     if project_id is not None and access.actor.get() == "gaffer":
-        check_write(conn, db.row(conn, "SELECT * FROM projects WHERE id = ?", (project_id,)))
+        check_write(conn, db.row(conn, "SELECT * FROM projects WHERE id = ?", (project_id,)), proposal=proposal)
 
 
 def can_write_id(conn: sqlite3.Connection, project_id: int | None) -> bool:
@@ -235,8 +248,8 @@ def check_write(conn: sqlite3.Connection, project: dict | None, *, proposal: boo
 
 
 def check_agent(conn: sqlite3.Connection, project: dict | None, *, proposal: bool = False) -> None:
-    """May the agent write here, whoever is asking? `proposal`: the write only supports something the operator
-    still decides, so a project in 'propose' mode accepts it."""
+    """May the agent write here, whoever is asking? `proposal`: the operator still decides what the write supports,
+    or already approved it (running an approved spend trial), so a project in 'propose' mode accepts it."""
     if project is None:
         return
     check_scope(conn, project, "agent")
