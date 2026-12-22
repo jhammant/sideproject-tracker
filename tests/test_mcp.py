@@ -185,7 +185,8 @@ def test_access_and_transport_errors(client):
 
 
 def test_loopback_preserves_tokenless_behavior(tmp_path):
-    with TestClient(create_app(tmp_path / "db", tmp_path, bind_host="127.0.0.1", collect=False)) as local:
+    with TestClient(create_app(tmp_path / "db", tmp_path, bind_host="127.0.0.1", collect=False),
+                    base_url="http://127.0.0.1:8765") as local:
         tools = rpc(local, "tools/list", headers={})["result"]["tools"]
         assert {t["name"] for t in tools} == SHARED | DECISIONS
         log = call(local, "log_action", headers={}, title="Checked", evidence="Inspected the console")
@@ -200,6 +201,20 @@ def test_agent_cannot_mark_work_done_on_proposal_only_project(client):
     assert result["isError"] and "approval" in result["content"][0]["text"]
     proposal = call(client, "propose_action", title=args["title"], project=args["project"])
     assert proposal["status"] == "proposed" and proposal["risk"] == "approval"
+
+
+def test_mcp_task_writes_obey_current_project_mode(client):
+    task = call(client, "add_task", title="Before switch off", project="kettlewatch")
+    client.patch("/api/projects/kettlewatch", headers=OWNER, json={"agent_mode": "off"}).raise_for_status()
+
+    added = rpc(client, "tools/call", {"name": "add_task", "arguments": {
+        "title": "After switch off", "project": "kettlewatch"}})["result"]
+    changed = rpc(client, "tools/call", {"name": "update_task", "arguments": {
+        "task_id": task["id"], "lane": "done"}})["result"]
+
+    assert added["isError"] and "switched off" in added["content"][0]["text"]
+    assert changed["isError"] and "switched off" in changed["content"][0]["text"]
+    assert call(client, "get_project", slug="kettlewatch")["open_tasks"]
 
 
 def test_audit_failure_rolls_back_write(client):

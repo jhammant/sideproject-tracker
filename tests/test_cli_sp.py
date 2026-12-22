@@ -2,6 +2,7 @@
 
 The tracker is faked: no test reaches the network, the real write queue or a real project folder."""
 import importlib.util
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -183,6 +184,45 @@ def test_a_launch_queued_away_from_home_says_the_owner_still_needs_starting(sp, 
     # Assert
     assert "run `sp launch shipit --day 2026-11-22` again" in capsys.readouterr().out
     assert '"launch shipit"' in sp.QUEUE.read_text()
+
+
+def test_a_queued_host_removal_does_not_claim_it_happened(sp, monkeypatch, capsys):
+    # Arrange: the lookup succeeds, then the connection disappears before the delete.
+    page = project_page()
+    page["hosts"][0]["id"] = 7
+    tracker(sp, monkeypatch, {("GET", "/api/projects/shipit"): page,
+                              ("DELETE", "/api/hosts/7"): sp.Unreachable("offline")})
+
+    # Act
+    code = sp.main(["host", "shipit", "rm", "shipit.example"])
+
+    # Assert
+    out = capsys.readouterr().out
+    assert code == 0 and "queued: remove host" in out
+    assert "removed shipit.example" not in out
+    assert '"method": "DELETE"' in sp.QUEUE.read_text()
+
+
+@pytest.mark.parametrize("status", [408, 429, 500, 503])
+def test_flush_keeps_a_temporary_failure_and_everything_behind_it(sp, monkeypatch, capsys, status):
+    # Arrange
+    entries = [
+        {"method": "POST", "path": "/api/tasks", "body": {"title": "done"}},
+        {"method": "POST", "path": "/api/notes", "body": {"title": "retry"}},
+        {"method": "POST", "path": "/api/goals", "body": {"title": "later"}},
+    ]
+    sp.QUEUE.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
+    fake = tracker(sp, monkeypatch, {("POST", "/api/tasks"): {}, ("POST", "/api/notes"): sp.Refused(status, "temporary"),
+                                     ("POST", "/api/goals"): {}})
+
+    # Act
+    sent = sp.flush(quiet=False)
+
+    # Assert
+    assert sent == 1
+    assert fake.paths() == ["/api/tasks", "/api/notes"]
+    assert [json.loads(line)["path"] for line in sp.QUEUE.read_text().splitlines()] == ["/api/notes", "/api/goals"]
+    assert "still queued" in capsys.readouterr().err
 
 
 def test_the_kill_date_is_launch_plus_74_days_and_focus_products_run_daily(sp):
@@ -635,3 +675,17 @@ def test_the_charter_template_has_the_nine_headings_in_order():
 
     # Assert
     assert found == list(HEADINGS)
+
+
+def test_new_write_waits_for_earlier_queued_rename(sp, monkeypatch):
+    path = "/api/projects/shipit"
+    queued = {"method": "PATCH", "path": path, "body": {"name": "first"}}
+    sp.QUEUE.write_text(json.dumps(queued) + "\n")
+    fake = tracker(sp, monkeypatch, {("PATCH", path): sp.Refused(503, "temporary")})
+
+    sp.main(["set", "shipit", "name=second"])
+    fake.routes[("PATCH", path)] = {}
+    sp.main(["flush"])
+
+    assert fake.sent("PATCH", path) == [{"name": "first"}, {"name": "first"}, {"name": "second"}]
+    assert not sp.QUEUE.exists()

@@ -74,6 +74,7 @@ def io(client, monkeypatch, tmp_path):
     monkeypatch.setattr(module, "HERDR", str(FAKE))
     monkeypatch.setattr(module, "STATE_FILE", tmp_path / "mac" / "item-sessions.json")
     monkeypatch.setattr(module, "LOCK_FILE", tmp_path / "mac" / "item-open.lock")
+    monkeypatch.setattr(module.sp, "QUEUE", tmp_path / "queue.jsonl")
     monkeypatch.setattr(module, "LOG", tmp_path / "mac" / "sideprojects-item.log")
     monkeypatch.setattr(module, "PROMPT_WAIT_S", 0)
     monkeypatch.setattr(module, "REMOTE_WAIT_S", 1)
@@ -312,6 +313,39 @@ def test_a_start_is_logged_as_opened_and_bringing_it_forward_logs_nothing(client
     # Assert
     assert first["created"] is True and again["created"] is False
     assert logged(client, "task", task["id"]) == [("opened", "link")]
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_opened_during_a_flush_survives_and_is_sent_in_order(client, io, retry):
+    from test_cli_sp import load_sp
+
+    task = make_task(client)
+    cli = load_sp()
+    cli.QUEUE = io.sp.QUEUE
+    change = {"method": "PATCH", "path": "/api/projects/pailpal", "body": {"name": "Renamed"}}
+    cli.QUEUE.write_text(json.dumps(change) + "\n")
+    sent = []
+
+    def overlap(method, path, body):
+        assert io.sp.flush() == 0
+        io.log_opened("task", task["id"], "project")
+        if retry:
+            raise cli.Refused(503, "try again")
+        return dispatch(method, path, body)
+
+    def dispatch(method, path, body):
+        sent.append(path)
+        return io.sp.call(method, path, body)
+
+    cli.call = overlap
+    first = cli.flush()
+    cli.call = dispatch
+    second = cli.flush()
+
+    assert (first, second) == ((0, 2) if retry else (1, 1))
+    assert sent == ["/api/projects/pailpal", "/api/sessions"]
+    assert logged(client, "task", task["id"]) == [("opened", "project")]
+    assert not cli.QUEUE.exists()
 
 
 def test_bringing_a_session_forward_13_hours_later_is_not_a_second_session(client, io):

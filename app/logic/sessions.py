@@ -194,18 +194,38 @@ LIVE_ACTION_JOIN = "LEFT JOIN live_sessions ls ON ls.kind = 'action' AND ls.ref 
 
 
 def report_live(conn: sqlite3.Connection, reported: list[dict], at: datetime | None = None) -> dict:
-    """PUT /api/sessions/live: the Mac's whole list of running item sessions replaces the last one. A session for an
-    item the tracker does not have (deleted since) is dropped and named in `dropped`; the last report of an item wins.
+    """PUT /api/sessions/live replaces only the sessions the caller may write. Missing or protected items are
+    named in `dropped`. The last report of an item wins.
     `reported`: checked dicts of kind, ref, status, remote_url, started_at."""
     at = at or datetime.now(timezone.utc)
+    from .agent import Refused, can_write_id
+
+    protected, replaceable = set(), set()
+    for row in conn.execute("SELECT kind, ref, project_id, seen_at FROM live_sessions"):
+        key = row["kind"], row["ref"]
+        if can_write_id(conn, row["project_id"]):
+            replaceable.add(key)
+        elif live_out(None, None, None, row["seen_at"], at):
+            protected.add(key)
     keep, dropped = {}, []
+    refused = False
     for s in reported:
-        found = item(conn, s["kind"], int(s["ref"]))
+        key = s["kind"], int(s["ref"])
+        found = item(conn, *key)
         if not found:
-            dropped.append({"kind": s["kind"], "ref": int(s["ref"])})
+            dropped.append({"kind": key[0], "ref": key[1]})
             continue
-        keep[(s["kind"], int(s["ref"]))] = (found["project_id"], s)
-    conn.execute("DELETE FROM live_sessions")
+        if key in protected or not can_write_id(conn, found["project_id"]):
+            refused = True
+            replaceable.discard(key)
+            dropped.append({"kind": key[0], "ref": key[1]})
+            continue
+        # An expired row can belong to the previous project after a task transfer.
+        replaceable.add(key)
+        keep[key] = (found["project_id"], s)
+    if refused and not replaceable:
+        raise Refused(403, "no reported session is on a writable project")
+    conn.executemany("DELETE FROM live_sessions WHERE kind = ? AND ref = ?", replaceable)
     for (kind, ref), (project_id, s) in keep.items():
         url = s.get("remote_url") or ""
         conn.execute("""INSERT INTO live_sessions(kind, ref, project_id, status, remote_url, started_at, seen_at)
@@ -311,6 +331,8 @@ def record(conn: sqlite3.Connection, values: dict, at: datetime | None = None) -
     found = item(conn, kind, ref)
     if not found:
         raise Invalid(f"ref: no {kind} with the id {ref}")
+    from .agent import check_write_id
+    check_write_id(conn, found["project_id"])
     row = {"kind": kind, "ref": ref, "project_id": found["project_id"], "event": values["event"], "at": text(at),
            "where": values.get("where") or "", "needed": "", "outcome": "", "minutes": None,
            "note": values.get("note") or "", "fix": "", "learning_task_id": None}
@@ -565,6 +587,7 @@ def brief(conn: sqlite3.Connection, kind: str, ref: int) -> dict:
     found = item(conn, kind, ref)
     if not found:
         raise Invalid(f"ref: no {kind} with the id {ref}")
+    from .agent import can_write_id
     pid = found["project_id"]
     project = db.row(conn, "SELECT id, slug, name, url, repo, local_path, agent_mode, status FROM projects WHERE id = ?",
                      (pid,)) if pid else None
@@ -592,7 +615,7 @@ def brief(conn: sqlite3.Connection, kind: str, ref: int) -> dict:
     run = latest_run(conn, pid)
     earlier = [e for e in rows(conn, kind=kind, ref=ref) if e["event"] == "ended"][:5]
     return {
-        "kind": kind, "ref": ref, "item": shown_item,
+        "kind": kind, "ref": ref, "item": shown_item, "can_log": can_write_id(conn, pid),
         "project": project and {k: project[k] for k in ("slug", "name", "url", "repo", "local_path", "agent_mode",
                                                          "status")},
         "folder": folder(found.get("project_local_path")),

@@ -17,6 +17,12 @@ export function num1(v) { return missing(v) ? NONE : NUM1.format(v); }
 export function num2(v) { return missing(v) ? NONE : NUM2.format(v); }
 export function compact(v) { return missing(v) ? NONE : COMPACT.format(v); }
 export function money(v) { return missing(v) ? NONE : GBP.format(v); }
+
+/** The amounts that show as at least a penny. All of them when they only reach a penny (`total`) together. */
+export function pennies(rows, total) {
+  const seen = rows.filter((row) => Math.abs(row.gbp) >= 0.005);
+  return seen.length || !total ? seen : rows;
+}
 export function pct(v, digits = 1) { return missing(v) ? NONE : `${v.toFixed(digits).replace(/\.0+$/, '')}%`; }
 
 /** +6.8% / -61.3%, or a dash when there is nothing to compare with. */

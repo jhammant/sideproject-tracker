@@ -166,7 +166,8 @@ spending is off. Field lists: docs/API.md, "Spend".
 - During the week, without asking: record actuals and a daily reading, apply the stop rules, stop an item, and log
   each change within the approval (`POST /api/spend/{id}/log`: pause or resume an approved variant, keyword or
   placement; move the daily budget between approved variants). Until a platform is connected, each change is a
-  task for the owner. Never add copy or targeting, raise a cap or the total, or extend the window.
+  task for the owner. Never add copy or targeting, raise a cap or the total, or extend the window. This holds in a
+  project with `agent_mode: propose` too: the owner's approval of the trial covers running and reviewing it.
 - On its last day, or once stopped, file the review (`POST /api/spend/{id}/review`). Nothing else closes a trial.
 - Never set an envelope or the portfolio caps, never resume a paused item or mark a trial live, and never
   approve or edit a spend request: those are the owner's. A spend approval needs the owner's own key (`SP_OWNER_KEY`), and while
@@ -331,7 +332,10 @@ the tracker counts its visitors and `signup` events. Once the test is `running`,
 spend path on the idea project (`POST /api/projects/{slug}/spend` with the business case). Because the idea project
 only proposes, the trial waits for the owner's approval and is never approved under their limits; when the portfolio has no
 room it says so. The idea project has no revenue model yet (that is the owner's to choose), so while a test the owner started is
-open it counts as in scope even when the Gaffer page's scope is "earning"; once the test is closed it does not.
+open it counts as in scope even when the Gaffer page's scope is "earning". Once the test is closed it does not, unless
+a trial the owner approved there is unfinished: then the project stays in scope until that trial is reviewed, so keep
+reading it, stop it when its stop rule says so and file its review. (The same holds for any project whose approved
+trial outlasts its place in the scope.) Its panel can still be scored after the review.
 
 On or after `ends_on`, file the review (`POST /api/demand/tests/{id}/review`) from the test's `measured` figures
 (`GET /api/demand/tests`): visits and sign-ups over the test's days, pre-orders only where the owner set a price, what was

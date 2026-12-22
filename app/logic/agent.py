@@ -3,7 +3,7 @@ import math
 import re
 import sqlite3
 
-from .. import config, db
+from .. import access, config, db
 from . import catalogue, growth, identity, portfolio as portfolio_logic, sessions
 
 # What each status may move to through PATCH. Approving and rejecting have their own endpoints.
@@ -127,7 +127,7 @@ def budget(conn: sqlite3.Connection, today: str | None = None) -> dict:
 
     saved = get_setting(conn, "agent_budget", {})
     valid = isinstance(saved, dict) and all(
-        value is None or type(value) in (int, float) and math.isfinite(value) and value > 0
+        value is None or type(value) in (int, float) and 0 < value <= 100_000
         for value in (saved.get("weekly_usd"), saved.get("per_run_usd")))
     weekly = saved.get("weekly_usd") if valid else None
     per_run = saved.get("per_run_usd") if valid else None
@@ -140,7 +140,12 @@ def budget(conn: sqlite3.Connection, today: str | None = None) -> dict:
     held = conn.execute("SELECT COALESCE(SUM(estimate_usd),0) FROM agent_calls WHERE settled_at IS NULL").fetchone()[0]
     remaining = None if weekly is None else max(0.0, round(weekly - spent - held, 6))
     why = ""
-    if not valid:
+    if not math.isfinite(spent) or not math.isfinite(held):
+        why = "recorded model charges or reservations overflowed"
+        remaining = 0.0
+        spent = spent if math.isfinite(spent) else None
+        held = held if math.isfinite(held) else None
+    elif not valid:
         why = "budget policy is unreadable"
     elif weekly is None and per_run is None:
         why = "set a budget on the Gaffer page"
@@ -148,7 +153,7 @@ def budget(conn: sqlite3.Connection, today: str | None = None) -> dict:
         why = f"this week's budget of ${weekly:,.2f} is spent or held (${spent:,.2f} spent, ${held:,.2f} held)"
     return {"weekly_usd": weekly, "per_run_usd": per_run, "week_from": since, "spent_week_usd": spent,
             "runs_week": found["runs"], "turns_week": found["turns"], "unpriced_runs": found["unpriced"] or 0,
-            "remaining_usd": remaining, "held_usd": round(held, 6), "allowed": not why, "why": why,
+            "remaining_usd": remaining, "held_usd": round(held, 6) if held is not None else None, "allowed": not why, "why": why,
             "allow_unpriced": get_setting(conn, "agent_allow_unpriced", False) is True}
 
 
@@ -176,7 +181,10 @@ def call_budget(conn, run: dict, run_limit: float | None = None) -> dict:
         left.append(policy["remaining_usd"])
     project = None
     if run["project_id"]:
-        project = conn.execute("SELECT slug FROM projects WHERE id=?", (run["project_id"],)).fetchone()[0]
+        found = db.row(conn, "SELECT * FROM projects WHERE id=?", (run["project_id"],))
+        project = found["slug"]
+        if policy["allowed"] and (why := owner_run_refusal(conn, found)):      # switched off or out of scope mid-run
+            policy = {**policy, "allowed": False, "why": why}
         stage = owner.settings(conn, run["project_id"])["stage"]
         left.append(owner.budget(conn, run["project_id"], stage, current_run=run["id"])["remaining_usd"])
     return {**policy, "owner_project": project, "call_remaining_usd": min(left) if left else None}
@@ -190,21 +198,75 @@ def focus(conn: sqlite3.Connection) -> str:
 
 
 def in_scope(conn: sqlite3.Connection, project: dict | None) -> bool:
-    """Every project when the scope is 'all'; otherwise those that earn, and an idea project while a demand radar
-    validation test that the owner started (Test this is theirs, from the console) is open: its £25 trial goes through the
-    spend path before it has a revenue model, which is the owner's to choose. The idea project is made with agent mode
-    'propose', so what Gaffer files there waits for the owner."""
+    """Every project when the scope is 'all'; otherwise those that earn, and two that need not yet:
+    - an idea project while a demand radar validation test that the owner started (Test this is theirs, from the
+      console) is open: its £25 trial goes through the spend path before it has a revenue model, which is the owner's
+      to choose. The idea project is made with agent mode 'propose', so what Gaffer files there waits for the owner;
+    - a project with a spend trial the owner approved, until that trial is reviewed (or stopped before it ran): money
+      may be going out, so it is still read, stopped and reviewed when the test closes or the scope narrows first."""
     if project is None or focus(conn) == "all" or project.get("revenue_model") in EARNING_MODELS:
         return True
-    return bool(project.get("id")) and db.row(
-        conn, """SELECT 1 AS open FROM demand_tests WHERE project_id = ? AND author = 'owner'
-                 AND status IN ('building', 'running')""", (project["id"],)) is not None
+    if not project.get("id"):
+        return False
+    if db.row(conn, """SELECT 1 AS open FROM demand_tests WHERE project_id = ? AND author = 'owner'
+                       AND status IN ('building', 'running')""", (project["id"],)):
+        return True
+    from . import spend                              # it reads this module, so it is imported when needed
+    return spend.unfinished_trial(conn, project["id"])
 
 
 def check_scope(conn: sqlite3.Connection, project: dict | None, author: str) -> None:
     if author == "agent" and not in_scope(conn, project):
         raise Refused(403, "outside the agent's scope: it only works on projects that earn (ads, subscriptions, "
                            f"one-off or affiliate). {config.OWNER_REF} can widen the scope on the Agent page")
+
+
+def owner_run_refusal(conn: sqlite3.Connection, project: dict) -> str:
+    """Why no model money may go to this project's own run now, or ''. An owner run is always the agent's work,
+    whichever credential asks for it. 'propose' is no reason: such a run can still read and propose."""
+    try:
+        check_agent(conn, project, proposal=True)
+    except Refused as refused:
+        return refused.message
+    return ""
+
+
+def check_write_id(conn: sqlite3.Connection, project_id: int | None, *, proposal: bool = False) -> None:
+    if project_id is not None and access.actor.get() == "gaffer":
+        check_write(conn, db.row(conn, "SELECT * FROM projects WHERE id = ?", (project_id,)), proposal=proposal)
+
+
+def can_write_id(conn: sqlite3.Connection, project_id: int | None) -> bool:
+    """For batch reports, skip only the entries refused by the ordinary project check."""
+    try:
+        check_write_id(conn, project_id)
+    except Refused as error:
+        if error.status != 403:
+            raise
+        return False
+    return True
+
+
+def check_write(conn: sqlite3.Connection, project: dict | None, *, proposal: bool = False,
+                any_scope: bool = False) -> None:
+    """Apply the current project mode and scope to every ordinary agent write."""
+    if access.actor.get() == "gaffer":
+        check_agent(conn, project, proposal=proposal, any_scope=any_scope)
+
+
+def check_agent(conn: sqlite3.Connection, project: dict | None, *, proposal: bool = False,
+                any_scope: bool = False) -> None:
+    """May the agent write here, whoever is asking? `proposal`: the operator still decides what the write supports,
+    or already approved it (running an approved spend trial), so a project in 'propose' mode accepts it. `any_scope`:
+    the write closes work the operator approved, so it is accepted after the project has left the scope."""
+    if project is None:
+        return
+    if not any_scope:
+        check_scope(conn, project, "agent")
+    if project["agent_mode"] == "propose" and not proposal:
+        raise Refused(403, "this project requires approval: submit a proposed action instead")
+    if project["agent_mode"] == "off":
+        raise Refused(403, "the agent is switched off for this project (agent_mode is 'off')")
 
 
 class Refused(Exception):

@@ -3,13 +3,14 @@ what happened, and each engine's track record. Written by the runner (agent/pane
 page and the approval card."""
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import ConfigDict, Field, StringConstraints
 
 from .. import db
 from ..logic import panels
 from . import schemas
 from .common import Conn, project_or_404
+from .spend import settled
 
 router = APIRouter(prefix="/api")
 
@@ -18,7 +19,7 @@ class Panel(schemas.Body):
     """The panel as agent/panel.py sends it. Unknown fields are ignored (and named in `ignored_fields`) rather than
     refused, so a richer panel from a newer runner is still stored; the views are checked field by field in
     logic/panels.py, which names every problem."""
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", allow_inf_nan=False)
 
     subject: str
     question: str = ""
@@ -26,7 +27,7 @@ class Panel(schemas.Body):
     views: list = Field(default_factory=list)
     skipped: list = Field(default_factory=list)
     data_pack: dict | list | str | None = None
-    cost_usd: float | None = None
+    cost_usd: schemas.Number | None = None
     run_id: int | None = None
     author: schemas.Author = "agent"
 
@@ -75,14 +76,22 @@ def track_record(conn=Conn):
     return panels.track_record(conn)
 
 
+@router.get("/panels/eligibility")
+def eligibility(subject: Annotated[str, Query(max_length=130)], project: schemas.Slug | None = None, conn=Conn):
+    """May Gaffer store a panel on this subject? The runner asks before it pays for one, on tokenless installs too."""
+    why = panels.refusal(conn, subject, project_or_404(conn, project) if project else None)
+    return {"allowed": not why, "why": why}
+
+
 @router.get("/panels/{panel_id}")
 def one(panel_id: int, conn=Conn):
     return panel_or_404(conn, panel_id)
 
 
 @router.post("/panels/{panel_id}/score")
-def score(panel_id: int, body: Score, conn=Conn):
+def score(panel_id: int, body: Score, background: BackgroundTasks, conn=Conn):
     """What happened, per line: each view's error on each line with an actual (lines without one are skipped)."""
     panel_or_404(conn, panel_id)
     check_run(conn, body.run_id)
+    settled(conn, background)                      # an approval of its trial since the last look counts
     return panels.score(conn, panel_id, body.actuals, body.evidence or body.note)

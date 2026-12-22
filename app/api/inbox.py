@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from ..logic import inbox, portfolio, projects as project_logic
 from . import schemas
-from .common import Conn, project_or_404
+from .common import Conn, authorize_project_id, project_or_404
 
 router = APIRouter(prefix="/api")
 
@@ -26,8 +26,9 @@ def list_inbox(state: Literal["new", "assigned", "ignored", "all"] = "new", kind
 @router.post("/inbox/{item_id}/assign")
 def assign(item_id: int, body: schemas.InboxAssign, conn=Conn):
     found = item_or_404(conn, item_id)
+    authorize_project_id(conn, found["project_id"])
     if body.project:
-        project = project_or_404(conn, body.project)
+        project = project_or_404(conn, body.project, write=True)
     else:
         try:
             fields = schemas.ProjectCreate(**{**inbox.new_project_defaults(found), **body.create})
@@ -35,6 +36,7 @@ def assign(item_id: int, body: schemas.InboxAssign, conn=Conn):
             problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in error.errors())
             raise HTTPException(422, f"create: {problems}") from None
         project = project_logic.create(conn, fields.model_dump(exclude={"hosts"}), fields.hosts)
+        authorize_project_id(conn, project["id"])
     inbox.file_under(conn, found, project)
     project = project_logic.by_slug(conn, project["slug"])
     return {"item": inbox.item(conn, item_id), "project": portfolio.project_with_hosts(conn, project)}
@@ -42,6 +44,7 @@ def assign(item_id: int, body: schemas.InboxAssign, conn=Conn):
 
 @router.post("/inbox/{item_id}/ignore")
 def ignore(item_id: int, conn=Conn):
-    item_or_404(conn, item_id)
+    found = item_or_404(conn, item_id)
+    authorize_project_id(conn, found["project_id"])
     inbox.ignore(conn, item_id)
     return {"item": inbox.item(conn, item_id)}

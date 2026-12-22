@@ -34,7 +34,7 @@ from datetime import date, timedelta
 from .. import analytics_store, config, db
 from . import planning, portfolio
 from . import radar, radar_pages
-from .agent import Refused
+from .agent import Refused, check_write_id
 from .radar import loaded, scrub
 from .util import clean_host, days_between, insert, span, update
 
@@ -1203,6 +1203,7 @@ def record_outcome(conn: sqlite3.Connection, row: dict, body: dict, today: str |
     task = db.row(conn, "SELECT id, done_at, project_id FROM tasks WHERE id = ?", (handoff.get("task_id"),))
     if not task:
         raise Refused(409, f"its task #{handoff.get('task_id')} was deleted: there is no change to measure")
+    check_write_id(conn, task["project_id"])
     due = outcome_due_on(task)
     if not due:
         raise Refused(409, "its task is not done yet: the outcome is read four weeks after the change ships")

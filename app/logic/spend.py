@@ -42,7 +42,7 @@ import sqlite3
 from .. import access, config, db
 from . import campaigns, identity, notify, panels, planning, spend_case
 from .agent import Refused, action as action_row, check_new, check_scope, shown
-from .util import get_setting, insert, set_setting, shift, update
+from .util import PROJECT_RANGE_SQL, get_setting, insert, set_setting, shift, update
 
 log = logging.getLogger("sideprojects.spend")
 
@@ -278,10 +278,20 @@ def history(conn: sqlite3.Connection, item_ids: list[int]) -> dict:
     return out
 
 
+def is_open(item: dict) -> bool:
+    return status(item) in OPEN or needs_review(item)
+
+
+def unfinished_trial(conn: sqlite3.Connection, project_id: int) -> bool:
+    """Has the site a trial the owner approved that is not over: to be set up, running, paused, stopping, or ran and
+    not reviewed? It keeps the site in the agent's scope (logic/agent.py, `in_scope`)."""
+    return any(found["approved_gbp"] is not None and is_open(found) for found in items(conn, project_id))
+
+
 def open_trial(conn: sqlite3.Connection, project_id: int, exclude: int | None = None) -> dict | None:
     """The site's trial that is still open: waiting for the owner, running, paused, stopping, or ran and not reviewed."""
     for found in items(conn, project_id):
-        if found["id"] != exclude and (status(found) in OPEN or needs_review(found)):
+        if found["id"] != exclude and is_open(found):
             return found
     return None
 
@@ -324,7 +334,7 @@ def revenue_since(conn: sqlite3.Connection, project_id: int, env: dict, today: s
     only. Unknown is £0; so is a figure typed in by hand, and so is everything once a host or revenue label was added
     to the project after the owner last set the envelope (anyone could have done either)."""
     known = conn.execute("SELECT 1 FROM project_metrics WHERE project_id = ? AND metric = 'revenue_gbp' "
-                         "AND source != 'manual' LIMIT 1", (project_id,)).fetchone() is not None
+                         f"AND source != 'manual' AND value {PROJECT_RANGE_SQL} LIMIT 1", (project_id,)).fetchone() is not None
     yesterday = shift(today, -1)
     out = {"gbp": 0.0, "known": known, "from": None, "to": yesterday, "counted": False, "why": ""}
     if not env["started_at"]:
@@ -335,9 +345,9 @@ def revenue_since(conn: sqlite3.Connection, project_id: int, env: dict, today: s
         out["why"] = (f"revenue counts as £0 here: what sends revenue to this project changed after {config.OWNER_REF} last set its "
                       f"budget ({', '.join(added)}). Setting the budget again accepts the change")
         return out
-    took = conn.execute("""SELECT COALESCE(SUM(value), 0) FROM project_metrics
+    took = conn.execute(f"""SELECT COALESCE(SUM(value), 0) FROM project_metrics
                            WHERE project_id = ? AND metric = 'revenue_gbp' AND source != 'manual'
-                             AND day BETWEEN ? AND ?""", (project_id, start, yesterday)).fetchone()[0]
+                             AND value {PROJECT_RANGE_SQL} AND day BETWEEN ? AND ?""", (project_id, start, yesterday)).fetchone()[0]
     out.update(gbp=pounds(took if start <= yesterday else 0.0), counted=True)
     return out
 

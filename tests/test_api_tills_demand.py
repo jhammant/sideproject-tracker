@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_api_support import client, connect  # noqa: E402,F401
 
+from app import config  # noqa: E402
 from app.logic import demand, tills  # noqa: E402
 
 FOUND = {
@@ -99,7 +100,8 @@ def test_searching_again_replaces_this_weeks_list(client, monkeypatch):
     store(client, demand.SETTING, [LIST])
 
     # Act
-    answer = client.post("/api/demand/refresh")
+    monkeypatch.setattr(config, "ACCESS_TOKEN", "operator")
+    answer = client.post("/api/demand/refresh", headers={"Authorization": "Bearer operator"})
 
     # Assert
     assert answer.status_code == 200 and answer.json()["made"] is True
@@ -116,7 +118,8 @@ def test_searching_again_when_hacker_news_is_down_is_a_503(client, monkeypatch):
     monkeypatch.setattr(collector, "make", down)
 
     # Act
-    answer = client.post("/api/demand/refresh")
+    monkeypatch.setattr(config, "ACCESS_TOKEN", "operator")
+    answer = client.post("/api/demand/refresh", headers={"Authorization": "Bearer operator"})
 
     # Assert
     assert answer.status_code == 503 and "did not answer" in answer.json()["detail"]

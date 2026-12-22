@@ -1,4 +1,5 @@
 """Sources and collectors (faked: no real collector runs here), the Mac ingest, and static file serving."""
+import json
 import sys
 import types
 from pathlib import Path
@@ -13,7 +14,15 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app import config, db  # noqa: E402
 from app.api import sources as sources_api  # noqa: E402
-from app.logic.util import get_setting  # noqa: E402
+from app.collectors import pulse  # noqa: E402
+from app.logic.util import get_setting, shift  # noqa: E402
+
+
+def test_unattributed_revenue_copy_matches_the_portfolio_total():
+    page = (config.ROOT / "static" / "js" / "pages" / "sources.js").read_text()
+
+    assert "included in the portfolio total but missing from every project's revenue" in page
+    assert "and from the portfolio total" not in page
 
 
 @pytest.fixture
@@ -138,9 +147,9 @@ def test_the_scheduler_starts_only_when_asked(tmp_path, monkeypatch):
     on = make_app(tmp_path, seeded=False)
     on.state.collect = True
 
-    with TestClient(off):
+    with TestClient(off, base_url="http://127.0.0.1:8765"):
         pass
-    with TestClient(on):
+    with TestClient(on, base_url="http://127.0.0.1:8765"):
         pass
 
     assert started == [1]
@@ -149,7 +158,7 @@ def test_the_scheduler_starts_only_when_asked(tmp_path, monkeypatch):
 def test_each_app_uses_its_own_database_and_hands_config_back(tmp_path):
     before = config.DB_PATH
 
-    with TestClient(make_app(tmp_path, seeded=False)) as started:
+    with TestClient(make_app(tmp_path, seeded=False), base_url="http://127.0.0.1:8765") as started:
         inside = config.DB_PATH
         started.post("/api/projects", json={"name": "Only here"})
 
@@ -270,7 +279,7 @@ def site(tmp_path):
     (static / "js" / "app.js").write_text("export const ok = true;")
     (static / "style.css").write_text("body{}")
     (tmp_path / "secret.txt").write_text("outside the static directory")
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1:8765") as test_client:
         yield test_client
 
 
@@ -319,3 +328,147 @@ def test_no_index_yet_is_a_plain_404(empty):
 
     assert response.status_code == 404
     assert response.json() == {"detail": "static/index.html does not exist yet"}
+
+
+def test_unattributed_pulse_figures_use_the_same_completed_days_as_revenue(client, tmp_path, monkeypatch):
+    folder = tmp_path / "pulse"
+    (folder / "days").mkdir(parents=True)
+    monkeypatch.setattr(config, "PULSE_DIR", folder)
+    for offset, gbp in [(-31, 4), (-30, 2), (-1, 10), (0, 7)]:
+        day = shift(db.today(), offset)
+        data = {"day": day, "sites": {}, "revenue": {"stripe": {"shop": {"gbp": gbp}}}}
+        (folder / "days" / f"{day}.json").write_text(json.dumps(data))
+    assert client.post("/api/collect/pulse").json()["ok"]
+
+    loose = client.get("/api/sources").json()["revenue"]
+    revenue = client.get("/api/revenue").json()
+    overview = client.get("/api/overview").json()
+
+    assert loose["unattributed_gbp"] == revenue["last_30d"] == overview["revenue"]["last_30d"] == 12
+    assert loose["unattributed"][0]["days"] == 2
+
+
+@pytest.mark.parametrize("rate, sites, days, expected", [
+    (0.004, 100, 1, 0.40), (0.006, 100, 1, 0.60), (0.004, 1, 10, 0.04), (0.000049, 200, 1, 0.01),
+])
+def test_pulse_keeps_fractional_ad_earnings_until_the_reporting_total(
+        client, tmp_path, monkeypatch, rate, sites, days, expected):  # noqa: F811 (pytest fixture)
+    folder = tmp_path / "pulse"
+    (folder / "days").mkdir(parents=True)
+    monkeypatch.setattr(config, "PULSE_DIR", folder)
+    labels = {f"news{i}.example": rate for i in range(sites)}
+    for offset in range(1, days + 1):
+        day = shift(db.today(), -offset)
+        data = {"day": day, "revenue": {"adsense": {"gbp": rate * sites, "by_site": labels}}}
+        (folder / "days" / f"{day}.json").write_text(json.dumps(data))
+
+    collected = client.post("/api/collect/pulse")
+    sources = client.get("/api/sources").json()["revenue"]
+    page = client.get("/api/revenue").json()
+    overview = client.get("/api/overview").json()["revenue"]
+
+    assert collected.json()["ok"]
+    assert page["sources"] == [{"source": "adsense", "gbp": expected}]
+    assert sources["unattributed_gbp"] == sources["total_gbp"] == page["unattributed_gbp"] == expected
+    assert page["last_30d"] == page["paid"]["ads_last_30d"] == overview["last_30d"] == expected
+    for report in (page, sources):
+        assert sum(row["gbp"] for row in report["unattributed"]) == pytest.approx(rate * sites * days)
+    weeks = client.get("/api/scorecard").json()["weeks"]
+    for week in weeks:
+        if week["days_counted"]:
+            assert week["revenue_gbp"] == round(rate * sites * week["days_counted"], 2)
+
+
+@pytest.mark.parametrize("rounded, expected", [(0, 0.40), (0.01, 0.60)])
+def test_old_pulse_days_keep_the_unrounded_sum_when_only_the_labels_lost_precision(
+        client, rounded, expected):  # noqa: F811 (pytest fixture)
+    day = shift(db.today(), -1)
+    labels = {f"news{i}.example": rounded for i in range(100)}
+    entry = {"total_gbp": expected, "attributed_gbp": 0, "unattributed_gbp": expected,
+             "unattributed": labels, "sources": {"adsense": expected}}
+    sql(client, "INSERT INTO settings(key, value) VALUES('pulse_revenue', ?)", (json.dumps({day: entry}),))
+
+    page = client.get("/api/revenue").json()
+    sources = client.get("/api/sources").json()["revenue"]
+
+    assert page["last_30d"] == page["unattributed_gbp"] == sources["total_gbp"] == expected
+
+
+@pytest.mark.parametrize("mapped", [False, True])
+@pytest.mark.parametrize("first, second, expected", [
+    (600_000_000_000, 600_000_000_000, 1_200_000_000_000),
+    (1e308, 10, 10),
+    (1_000_000_000_001, -10, -10),
+])
+def test_pulse_validates_accounts_before_combining_them(client, tmp_path, monkeypatch, mapped, first, second, expected):
+    day = shift(db.today(), -1)
+    folder = tmp_path / "pulse"
+    (folder / "days").mkdir(parents=True)
+    monkeypatch.setattr(config, "PULSE_DIR", folder)
+    accounts = {"shop-a": {"gbp": first}, "shop-b": {"gbp": second}}
+    if mapped:
+        for label in accounts:
+            client.post("/api/sources/revenue-map", json={"label": f"stripe:{label}", "project": "pailpal"}).raise_for_status()
+    data = {"day": day, "revenue": {"stripe": accounts}}
+    (folder / "days" / f"{day}.json").write_text(json.dumps(data))
+
+    collected = client.post("/api/collect/pulse")
+    sources = client.get("/api/sources").json()["revenue"]
+    page = client.get("/api/revenue").json()
+    overview = client.get("/api/overview").json()
+
+    assert collected.json()["ok"]
+    assert sources["total_gbp"] == page["last_30d"] == overview["revenue"]["last_30d"] == expected
+    assert sources["attributed_gbp"] == (expected if mapped else 0)
+    assert sources["unattributed_gbp"] == (0 if mapped else expected)
+    assert page["series"]["gbp"][-1] == sum(s["gbp"] for s in page["sources"]) == expected
+    if mapped:
+        assert next(p for p in page["projects"] if p["slug"] == "pailpal")["last_30d"] == expected
+        assert client.get("/api/projects/pailpal").json()["metrics"]["series"]["revenue_gbp"][-2] == expected
+
+
+@pytest.mark.parametrize("first, second, expected", [
+    (600_000_000_000, 600_000_000_000, 1_200_000_000_000),
+    (1e308, 10, 10),
+])
+def test_old_pulse_totals_can_be_recovered_from_individual_labels(client, first, second, expected):
+    day = shift(db.today(), -1)
+    labels = {"stripe:a": first, "stripe:b": second}
+    entry = {"total_gbp": first + second, "unattributed_gbp": first + second, "attributed_gbp": 0,
+             "unattributed": labels, "sources": labels}
+    sql(client, "INSERT INTO settings(key, value) VALUES('pulse_revenue', ?)", (json.dumps({day: entry}),))
+
+    sources = client.get("/api/sources").json()["revenue"]
+    page = client.get("/api/revenue").json()
+    overview = client.get("/api/overview").json()
+
+    assert sources["total_gbp"] == sources["unattributed_gbp"] == expected
+    assert page["last_30d"] == overview["revenue"]["last_30d"] == expected
+    assert sum(row["gbp"] for row in page["unattributed"]) == expected
+
+
+def test_pulse_keeps_the_part_of_a_penny_a_feed_did_not_place(client, tmp_path, monkeypatch):  # noqa: F811
+    # Arrange: thirty days of £0.01, of which the feed places £0.006 on a tracked site
+    folder = tmp_path / "pulse"
+    (folder / "days").mkdir(parents=True)
+    monkeypatch.setattr(config, "PULSE_DIR", folder)
+    for ago in range(1, 31):
+        day = shift(db.today(), -ago)
+        (folder / "days" / f"{day}.json").write_text(json.dumps(
+            {"day": day, "revenue": {"adsense": {"gbp": 0.01, "by_site": {"pailpal.example": 0.006}}}}))
+
+    # Act
+    collected = client.post("/api/collect/pulse").json()
+    page, sources = client.get("/api/revenue").json(), client.get("/api/sources").json()["revenue"]
+
+    # Assert
+    assert collected["ok"]
+    assert page["last_30d"] == sources["total_gbp"] == 0.30
+    assert (sources["attributed_gbp"], sources["unattributed_gbp"]) == (0.18, 0.12)
+    assert page["sources"] == [{"source": "adsense", "gbp": 0.30}]
+
+
+def test_pulse_does_not_invent_a_remainder_from_floating_point_noise():
+    revenue = pulse.parse_revenue({"adsense": {"gbp": 0.3, "by_site": {"a.example": 0.1, "b.example": 0.2}}})
+
+    assert revenue.labels == {}

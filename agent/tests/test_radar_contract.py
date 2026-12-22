@@ -109,7 +109,7 @@ class TrackerCase(unittest.TestCase):
             radar_pages.clear_cache()
             self.addCleanup(radar_pages.clear_cache)
         self.client = TestClient(create_app(bind_host="127.0.0.1", db_path=self.db, seed_dir=folder / "seed", static_dir=folder / "seed",
-                                            collect=False))
+                                            collect=False), base_url="http://127.0.0.1:8765")
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
         self.now = datetime.now(timezone.utc)
@@ -211,7 +211,7 @@ class AgainstTheTrackersRoutes(TrackerCase):
         self.assertEqual([row["key"] for row in radar.ranked(rows)], ["garden-waste-dates"])
         self.assertEqual([row["key"] for row in top], ["garden-waste-dates"])
 
-    def test_a_day_7_review_is_accepted_and_closes_the_test(self):
+    def measured_trial(self):
         # Arrange: the owner tests it from the console, its page went live 7 days ago, and the collectors counted the page
         self.week()
         garden = self.opportunities()["garden-waste-dates"]
@@ -228,6 +228,10 @@ class AgainstTheTrackersRoutes(TrackerCase):
                              (PAGE_HOST, day, "visitors", visitors, "posthog"))
                 conn.execute("INSERT INTO funnel_events(host, day, event, count) VALUES(?,?,?,?)",
                              (PAGE_HOST, day, "signup", signups))
+        return test
+
+    def test_a_day_7_review_is_accepted_and_closes_the_test(self):
+        test = self.measured_trial()
         # Act
         report = self.week()
         # Assert
@@ -237,6 +241,63 @@ class AgainstTheTrackersRoutes(TrackerCase):
         self.assertEqual((found["status"], found["review"]["visits"], found["review"]["signups"]), ("build", 400, 20))
         self.assertEqual(found["review"]["figures"], "measured")
         self.assertEqual(self.opportunities()["garden-waste-dates"]["state"], "passed")
+
+    def test_authenticated_day_7_review_waits_for_the_operator_then_closes_the_test(self):
+        owner = {"Authorization": "Bearer example-operator"}
+        with mock.patch.object(config, "ACCESS_TOKEN", "example-operator"), \
+                mock.patch.object(config, "AGENT_TOKEN", "example-worker"), mock.patch.dict(CONSOLE, owner):
+            self.client.headers["Authorization"] = "Bearer example-worker"
+            test = self.measured_trial()
+            path = f"/api/demand/tests/{test['id']}"
+
+            report = self.week()
+            pending = self.call("GET", path)[1]
+            [action] = self.call("GET", "/api/actions?status=proposed")[1]["actions"]
+            approve = f"/api/actions/{action['id']}/approve"
+            refused = self.call("POST", approve, {})
+            status, done = self.as_owner("POST", approve, {})
+            result = self.call("GET", path)[1]
+
+            self.assertEqual(report["review_problems"], [])
+            self.assertIn("build awaits approval", report["reviews"][0])
+            self.assertEqual((pending["status"], pending["reviews"]), ("running", []))
+            self.assertEqual((action["risk"], action["actor"]), ("approval", "gaffer"))
+            self.assertIn("20 of 400", action["detail"])
+            self.assertEqual(refused[0], 403)
+            self.assertEqual((status, done["status"], done["approver"]), (200, "done", "owner"))
+            self.assertEqual((result["status"], result["review"]["author"]), ("build", "agent"))
+            self.assertEqual(result["review"]["figures"], "measured")
+            self.assertEqual(self.opportunities()["garden-waste-dates"]["state"], "passed")
+
+    def test_a_superseded_verdict_is_reconsidered_but_pending_and_rejected_ones_are_not_repeated(self):
+        owner = {"Authorization": "Bearer example-operator"}
+        with mock.patch.object(config, "ACCESS_TOKEN", "example-operator"), \
+                mock.patch.object(config, "AGENT_TOKEN", "example-worker"), mock.patch.dict(CONSOLE, owner):
+            self.client.headers["Authorization"] = "Bearer example-worker"
+            trial = self.measured_trial()
+            path = f"/api/demand/tests/{trial['id']}"
+            first = self.week()
+            pending = self.call("GET", path)[1]
+            ledger = run.Ledger(run.STATE / "schedule.json")
+            self.assertEqual(ledger.radar["reviewed"], [])
+            # Simulate an old runner which saved a pending proposal as complete.
+            ledger.record_review(f"{trial['id']}:{pending['ends_on']}")
+
+            unchanged = self.week()
+            self.assertEqual(self.as_owner("PATCH", path, {"bar_signup_pct": 6})[0], 200)
+            revised = self.week()
+            [action] = self.call("GET", "/api/actions?status=proposed")[1]["actions"]
+            self.assertEqual(self.as_owner("POST", f"/api/actions/{action['id']}/reject", {})[0], 200)
+            rejected = self.week()
+
+            self.assertIn("build awaits approval", first["reviews"][0])
+            self.assertEqual(pending["review_request"]["status"], "proposed")
+            self.assertEqual((unchanged["reviews"], rejected["reviews"]), ([], []))
+            self.assertIn("kill awaits approval", revised["reviews"][0])
+            self.assertIn("kill", action["title"])
+            self.assertNotEqual(pending["review_request"]["action_id"], action["id"])
+            self.assertEqual(self.call("GET", path)[1]["reviews"], [])
+            self.assertEqual(self.call("GET", "/api/actions?status=proposed")[1]["actions"], [])
 
 
 @unittest.skipIf(MISSING or MISSING_BRIEFS, "the tracker has no briefs in this tree "

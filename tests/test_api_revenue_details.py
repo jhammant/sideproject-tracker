@@ -1,12 +1,15 @@
 """Revenue against the target, families, archiving, the agent filling in details, rollouts and domain renewals."""
+import json
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from app import db  # noqa: E402
 from app.collectors import pulse  # noqa: E402
-from app.logic import notify  # noqa: E402
+from app.logic import agent as agent_logic, notify  # noqa: E402
 from app.logic.util import shift  # noqa: E402
 from test_api_support import client, connect, put_traffic, sql  # noqa: E402,F401
 
@@ -22,6 +25,29 @@ def put_revenue(test_client, slug: str, per_day: dict, source: str = "pulse") ->
 
 
 # ---- revenue ----
+
+def test_non_finite_and_impractically_large_metrics_are_validation_errors(client):
+    for raw in ("1e999", "-1e999", "1e308", "1000000000001"):
+        response = client.post("/api/projects/pailpal/metrics", content=(
+            '{"metric":"revenue_gbp","value":' + raw + '}'), headers={"Content-Type": "application/json"})
+
+        assert response.status_code == 422, (raw, response.text)
+        assert "value" in response.json()["detail"]
+
+
+def test_extreme_legacy_measurements_cannot_break_overview_or_revenue(client):
+    # Arrange: old databases and collector writes predate the request bounds.
+    put_revenue(client, "pailpal", {1: 1e308})
+    put_revenue(client, "minigame", {1: 1e308})
+
+    # Act
+    overview = client.get("/api/overview")
+    revenue = client.get("/api/revenue")
+
+    # Assert
+    assert overview.status_code == 200, overview.text
+    assert revenue.status_code == 200, revenue.text
+
 
 def test_revenue_is_unknown_until_a_first_figure_arrives(client):
     # Act
@@ -378,3 +404,163 @@ def test_saved_target_and_explicit_clear_override_environment(client, monkeypatc
     assert client.post("/api/revenue/target", json={"monthly_gbp": 500}).json()["target_gbp"] == 500
     assert client.post("/api/revenue/target", json={"monthly_gbp": None}).json()["target_gbp"] is None
     assert client.get("/api/overview").json()["revenue"]["target_gbp"] is None
+
+
+def test_valid_measurements_can_sum_above_the_individual_limit(client):
+    amount = 600_000_000_000
+    put_revenue(client, "pailpal", {1: amount, 2: amount}, "manual")
+    put_revenue(client, "minigame", {1: amount}, "manual")
+
+    page = client.get("/api/revenue").json()
+    overview = client.get("/api/overview").json()
+
+    assert page["last_30d"] == overview["totals"]["revenue_30d"] == amount * 3
+    assert page["series"]["gbp"][-1] == amount * 2
+    assert next(row for row in page["projects"] if row["slug"] == "pailpal")["last_30d"] == amount * 2
+    assert page["sources"] == [{"source": "typed in by hand", "gbp": amount * 3}]
+
+
+def test_invalid_legacy_revenue_does_not_swallow_a_valid_day_or_project(client):
+    put_revenue(client, "pailpal", {1: 1e308, 2: 10}, "manual")
+    put_revenue(client, "minigame", {2: 1e308}, "manual")
+
+    page = client.get("/api/revenue").json()
+    overview = client.get("/api/overview").json()
+
+    assert page["last_30d"] == overview["totals"]["revenue_30d"] == 10
+    assert page["series"]["gbp"][-2:] == [10, None]
+    assert page["sources"] == [{"source": "typed in by hand", "gbp": 10}]
+
+
+def test_overflowing_legacy_costs_leave_the_known_monthly_cost_intact(client):
+    for _ in range(2):
+        sql(client, "INSERT INTO costs(project_id,item,amount_gbp,period) "
+                    "SELECT id,'invalid',1e308,'month' FROM projects WHERE slug='pailpal'")
+
+    overview = client.get("/api/overview").json()
+    page = client.get("/api/revenue").json()
+
+    assert overview["totals"]["monthly_cost"] == page["monthly_cost"] == 1
+    assert next(p for p in page["projects"] if p["slug"] == "pailpal")["monthly_cost"] == 1
+
+
+def test_daily_traffic_totals_include_only_valid_host_measurements(client):
+    amount = 600_000_000_000
+    put_traffic(client, "pailpal.example", {1: amount, 2: 5})
+    put_traffic(client, "pailpal.app", {1: amount, 2: 1e308})
+
+    project = client.get("/api/projects/pailpal").json()
+
+    assert project["summary"]["visitors_7d"] == 2 * amount + 5
+    assert project["metrics"]["series"]["visitors"][-3:-1] == [5, 2 * amount]
+
+
+# ---- fractions of a penny, and figures no total can hold ----
+
+@pytest.mark.parametrize("each, expected", [(0.004, 0.04), (0.006, 0.06)])
+def test_totals_over_projects_neither_lose_nor_inflate_fractions_of_a_penny(client, each, expected):
+    # Arrange: ten sites in one family, each earning part of a penny
+    for n in range(10):
+        client.post("/api/projects", json={"name": f"Tiny {n}", "category": "Tiny", "status": "live",
+                                           "revenue_model": "subscriptions"}).raise_for_status()
+        put_revenue(client, f"tiny-{n}", {1: each})
+
+    # Act
+    page = client.get("/api/revenue").json()
+    overview = client.get("/api/overview").json()
+    review = client.get("/api/review/weekly").json()
+
+    # Assert
+    [family] = [f for f in page["categories"] if f["category"] == "Tiny"]
+    assert (family["projects"], family["last_30d"]) == (10, expected)
+    assert page["paid"]["last_30d"] == page["last_30d"] == expected
+    assert overview["totals"]["revenue_30d"] == review["totals"]["revenue_7d"] == expected
+
+
+def test_a_legacy_revenue_figure_too_large_to_add_up_leaves_analytics_working(client):
+    # Arrange: rows from before the bounds, on days that also have visitors, beside one real figure
+    put_revenue(client, "pailpal", {1: 1e308, 2: 1e308, 3: 5})
+    put_traffic(client, "pailpal.example", {ago: 100 for ago in range(1, 8)})
+
+    # Act
+    portfolio = client.get("/api/analytics")
+    project = client.get("/api/projects/pailpal/analytics")
+
+    # Assert
+    assert portfolio.status_code == project.status_code == 200
+    [row] = [r for r in portfolio.json()["revenue"] if r["project"] == "pailpal"]
+    assert row["revenue"] == row["revenue_30d"] == 5
+
+
+def test_the_weekly_message_says_cost_unknown_when_last_weeks_charges_overflowed(client):
+    # Arrange: two old charges that no total can hold, in the last complete week
+    monday = agent_logic.week_start(db.today())
+    for _ in range(2):
+        sql(client, "INSERT INTO agent_runs(started_at, finished_at, ok, cost_usd) VALUES(?, ?, 1, 1e308)",
+            (shift(monday, -3) + "T09:00:00Z", shift(monday, -3) + "T10:00:00Z"))
+
+    # Act
+    card = client.get("/api/scorecard").json()
+
+    # Assert
+    assert card["weeks"][1]["agent_cost_usd"] is None and card["weeks"][1]["unpriced_runs"] == 0
+    assert notify.agent_line(card).startswith("Agent last week: cost unknown over 2 runs")
+
+
+@pytest.mark.parametrize("amounts, expected", [
+    ({"pailpal": 0.006, "minigame": 0.006}, {"pailpal": 50.0, "minigame": 50.0}),
+    ({"pailpal": 0.1, "minigame": 0.2, "third": -0.3}, {"pailpal": None, "minigame": None, "third": None}),
+    ({"pailpal": 0.004, "minigame": 0.006}, {"pailpal": 40.0, "minigame": 60.0}),
+])
+def test_shares_come_from_the_unrounded_amounts_and_only_when_there_is_a_total_to_share(client, amounts, expected):
+    client.post("/api/projects", json={"name": "Third", "slug": "third", "status": "live"}).raise_for_status()
+    for slug, gbp in amounts.items():
+        put_revenue(client, slug, {1: gbp})
+
+    rows = client.get("/api/revenue").json()["projects"]
+
+    assert {r["slug"]: r["share_pct"] for r in rows if r["slug"] in expected} == expected
+
+
+@pytest.mark.parametrize("on_product, on_no_project, ads, paid", [
+    (50, -30, 0, 20), (50, -30, 7, 20), (50, 30, 7, 80), (0, -30, 7, -30),
+])
+def test_payments_and_refunds_on_no_project_are_never_shown_as_ad_money(client, on_product, on_no_project, ads, paid):
+    client.post("/api/projects", json={"name": "Seller", "slug": "seller", "status": "live",
+                                       "revenue_model": "subscriptions"}).raise_for_status()
+    put_revenue(client, "seller", {1: on_product})
+    put_revenue(client, "pailpal", {1: ads})
+    entry = {"input_count": 3, "attributed_gbp": on_product + ads, "unattributed_gbp": on_no_project,
+             "unattributed": {"stripe:SHARED:unattributed": on_no_project},
+             "sources": {"stripe:SHARED": on_product + on_no_project, "adsense": ads}}
+    sql(client, "INSERT INTO settings(key, value) VALUES('pulse_revenue', ?)",
+        (json.dumps({shift(db.today(), -1): entry}),))
+
+    page = client.get("/api/revenue").json()
+
+    assert page["last_30d"] == on_product + on_no_project + ads
+    assert (page["paid"]["last_30d"], page["paid"]["ads_last_30d"]) == (paid, ads)
+
+
+@pytest.mark.parametrize("stripe, attributed, on_no_project, ads, expected", [
+    (30, 0, 30, 0, (80, 80, 0)),                     # typed on the product, and a payment on no project
+    (-10, 0, -10, 0, (40, 40, 0)),
+    (30, 7, 30, 7, (87, 80, 7)),
+    (30, 30, 0, 0, (50, 50, 0)),                     # the typed figure replaced the payment the feed had there
+    (30, 37, 0, 7, (57, 50, 7)),
+])
+def test_money_typed_in_by_hand_and_payments_on_no_project_are_both_paid(
+        client, stripe, attributed, on_no_project, ads, expected):
+    client.post("/api/projects", json={"name": "Seller", "slug": "seller", "status": "live",
+                                       "revenue_model": "subscriptions"}).raise_for_status()
+    put_revenue(client, "seller", {1: 50}, source="manual")
+    put_revenue(client, "pailpal", {1: ads})
+    entry = {"input_count": 3, "attributed_gbp": attributed, "unattributed_gbp": on_no_project,
+             "unattributed": {"stripe:SHARED:unattributed": on_no_project} if on_no_project else {},
+             "sources": {"stripe:SHARED": stripe, "adsense": ads}}
+    sql(client, "INSERT INTO settings(key, value) VALUES('pulse_revenue', ?)",
+        (json.dumps({shift(db.today(), -1): entry}),))
+
+    page = client.get("/api/revenue").json()
+
+    assert (page["last_30d"], page["paid"]["last_30d"], page["paid"]["ads_last_30d"]) == expected

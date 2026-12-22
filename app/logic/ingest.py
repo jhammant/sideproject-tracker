@@ -7,6 +7,7 @@ import re
 import sqlite3
 
 from .. import db
+from .agent import can_write_id
 from .util import clean_host, clean_path, clean_url, get_setting, repo_key, repo_matches, set_setting
 
 
@@ -57,7 +58,7 @@ def match_railway(name: str, projects: list[dict]) -> dict | None:
 REGISTRAR = "Route 53"                 # a cost row whose note starts with this is kept in step with the registrar
 
 
-def ingest_domains(conn: sqlite3.Connection, domains: list[dict], hosts: dict) -> dict:
+def ingest_domains(conn: sqlite3.Connection, domains: list[dict], hosts: dict, skipped: list) -> dict:
     """One yearly cost per registered domain, with its renewal date. A domain goes on the project that uses it:
     the project whose host it is, or the only project with hosts under it; otherwise it is a shared cost. The
     date always follows the registrar; the amount and note do too, until the owner edits the note."""
@@ -76,6 +77,10 @@ def ingest_domains(conn: sqlite3.Connection, domains: list[dict], hosts: dict) -
         # a row typed in before the sync knew about domains ("pailpal.example domain, Route53 ...") is the same cost
         found = db.row(conn, "SELECT * FROM costs WHERE item = ? COLLATE NOCASE OR lower(item) LIKE ? ORDER BY id LIMIT 1",
                        (item, domain + " domain%"))
+        owner_id = found["project_id"] if found else project_id
+        if not can_write_id(conn, owner_id):
+            skipped.append({"kind": "domain", "key": domain, "project_id": owner_id})
+            continue
         if not found:
             conn.execute("INSERT INTO costs(project_id, item, amount_gbp, period, renews_on, note) VALUES(?,?,?,?,?,?)",
                          (project_id, item, entry.get("renew_gbp") or 0, "year", entry.get("expires"), note))
@@ -98,26 +103,36 @@ def ingest_mac(conn: sqlite3.Connection, payload: dict, today: str | None = None
     projects = db.rows(conn, "SELECT id, slug, name, url, repo, local_path, hosting FROM projects")
     hosts = {r["host"]: r["project_id"] for r in db.rows(conn, "SELECT host, project_id FROM project_hosts")}
     last_commit = get_setting(conn, "mac_last_commit", {}) or {}
-    matched = []
+    matched, skipped = [], []
     counts: dict = {kind: {"matched": 0, "discovered": 0} for kind in ("repos", "hlsites", "railway")}
 
-    def note(group: str, kind: str, key: str, project: dict | None, count: bool = True) -> None:
-        if count:
-            counts[group]["matched" if project else "discovered"] += 1
-        if project:
-            matched.append({"kind": kind, "key": key, "project": project["slug"]})
-            conn.execute("UPDATE discovered SET state = 'assigned', project_id = ? WHERE kind = ? AND key = ? "
-                         "AND state = 'new'", (project["id"], kind, key))
+    def note(kind: str, key: str, project: dict) -> bool:
+        if not can_write_id(conn, project["id"]):
+            skipped.append({"kind": kind, "key": key, "project_id": project["id"]})
+            return False
+        matched.append({"kind": kind, "key": key, "project": project["slug"]})
+        conn.execute("UPDATE discovered SET state = 'assigned', project_id = ? WHERE kind = ? AND key = ? "
+                     "AND state = 'new'", (project["id"], kind, key))
+        return True
+
+    def discover(group: str, kind: str, key: str, label: str, entry: dict) -> None:
+        previous = db.row(conn, "SELECT project_id FROM discovered WHERE kind = ? AND key = ?", (kind, key))
+        if previous and not can_write_id(conn, previous["project_id"]):
+            skipped.append({"kind": kind, "key": key, "project_id": previous["project_id"]})
+            return
+        counts[group]["discovered"] += 1
+        db.discover(conn, kind, key, label, entry)
 
     for repo in payload.get("repos", []):
         path = clean_path(repo["path"])
         owners = match_repos(repo, projects)
         if not owners:
-            note("repos", "local_repo", path, None)
-            db.discover(conn, "local_repo", path, repo.get("name") or path.rsplit("/", 1)[-1], repo)
+            discover("repos", "local_repo", path, repo.get("name") or path.rsplit("/", 1)[-1], repo)
             continue
-        for nth, project in enumerate(owners):
-            note("repos", "local_repo", path, project, count=nth == 0)      # counts are per repo, not per project
+        accepted = [p for p in owners if note("local_repo", path, p)]
+        if accepted:
+            counts["repos"]["matched"] += 1      # counts are per repo, not per project
+        for project in accepted:
             # `commits` is the trailing 7-day count as of today: the sync sends counts, not one row per commit.
             db.put_project_metric(conn, project["id"], today, "commits", repo.get("commits_7d") or 0, "mac")
             db.put_project_metric(conn, project["id"], today, "commits_30d", repo.get("commits_30d") or 0, "mac")
@@ -133,18 +148,20 @@ def ingest_mac(conn: sqlite3.Connection, payload: dict, today: str | None = None
     for site in payload.get("hlsites", []):
         url = site["url"].strip()
         project = match_site(url, projects, hosts)
-        note("hlsites", "hlsite", url, project)
-        if not project:
-            db.discover(conn, "hlsite", url, site.get("title") or clean_url(url), site)
+        if project:
+            counts["hlsites"]["matched"] += int(note("hlsite", url, project))
+        else:
+            discover("hlsites", "hlsite", url, site.get("title") or clean_url(url), site)
 
     for entry in payload.get("railway", []):
         name = entry["project"].strip()
         project = match_railway(name, projects)
-        note("railway", "railway", name, project)
-        if not project:
-            db.discover(conn, "railway", name, name, entry)
+        if project:
+            counts["railway"]["matched"] += int(note("railway", name, project))
+        else:
+            discover("railway", "railway", name, name, entry)
 
-    counts["domains"] = ingest_domains(conn, payload.get("domains") or [], hosts)
+    counts["domains"] = ingest_domains(conn, payload.get("domains") or [], hosts, skipped)
     set_setting(conn, "mac_last_commit", last_commit)
     set_setting(conn, "mac_last_sync", db.now())
-    return {**counts, "matched": matched}
+    return {**counts, "skipped": skipped, "matched": matched}

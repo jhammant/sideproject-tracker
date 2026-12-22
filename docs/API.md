@@ -13,15 +13,26 @@ running instance: every response below was copied from one (a small demo databas
 - Loopback can run without credentials. Any other bind, an unknown bind, or `SP_REQUIRE_TOKEN=1`
   requires an operator `SP_ACCESS_TOKEN` before the database or collectors start. Set the flag when a
   reverse proxy or tunnel exposes a loopback listener.
-- Once configured, every read and write, including the console, static files, OpenAPI and `/health`,
+- Requests accept a loopback `Host` or the host in `SP_SITE_URL`. With `SP_ACCESS_TOKEN` set, exact
+  addresses in `SP_INTERNAL_HOSTS` (default `web:8080,sideprojects:8080`) also work. Other hosts receive `403`.
+  Once configured, every read and write, including the console, static files, OpenAPI and `/health`,
   requires authentication. The browser accepts any Basic username with the operator token as password.
   Scripts send `Authorization: Bearer $SP_ACCESS_TOKEN` for operator access. Automation uses
   `Authorization: Bearer $SP_AGENT_TOKEN`. Missing or invalid credentials receive `401`.
 - The agent credential can read, record actions, propose work, update tasks and report runs. Operator
   settings, project authority, budgets, pause/resume, scope, delegated limits and approval decisions are
   operator-only (`403` for Gaffer). Spending approvals still require `X-Owner-Key`. The operator-only routes and protected fields are listed in `app/access.py`.
-  On ordinary work routes the tracker also enforces the current project mode and scope when Gaffer changes
-  actions. Gaffer may add to a recorded run cost. Only the operator can correct it downward. Actions record the creating credential as `actor` (`owner` or `gaffer`).
+  Ordinary project writes, including MCP tasks, sessions, panels, Mac sync and demand test
+  edits, require an in-scope project in `auto` mode. In `propose` mode, submit a proposed action for approval.
+  A panel that supports a spend proposal (`decision:` or `spend:`) is also accepted in `propose` mode.
+  Approving a spend trial covers running it, so in `propose` mode the agent may record its actuals and readings, log
+  changes within the approval, stop it, review it and score its panel. It may also stop (withdraw) a proposal that
+  still waits. Projects that are `off` or out of scope refuse all of these, but a project with a trial the operator
+  approved stays in scope until that trial is reviewed (or stopped before it ran), and the panel of an approved trial
+  can still be scored after that.
+  Reassignment checks both projects. Mac sync skips individual protected matches. Planning deletes,
+  chat and manual demand collection are operator-only. Chat and both manual demand routes require
+  authentication even on loopback. Scheduled demand drafting uses the same provider budget. Gaffer may add to a recorded run cost. Only the operator can correct it downward. Actions record the creating credential as `actor` (`owner` or `gaffer`).
   Historical and tokenless actions have a null actor. The SQLite `api_audit` table records the credential,
   time, method and path for successful database writes. Authors used by domain rules remain `owner` and `agent`.
 - Send bodies with `Content-Type: application/json` (`415` otherwise). Browser writes from another origin
@@ -131,16 +142,17 @@ The agent catalogue excludes operator tools and calling a hidden name directly r
 | POST | `/api/spend/{id}/actual` | Record the total spent on an item so far (`{"actual_gbp", "evidence"}`); it can only rise. Over the approved amount freezes the project |
 | POST | `/api/spend/{id}/log` | A management change within what the owner approved (`409` beyond it), or a daily reading |
 | POST | `/api/spend/{id}/pause` | Operator only. Pause an item. |
-| POST | `/api/spend/{id}/stop` | Stop an item for good (anyone, any time) |
+| POST | `/api/spend/{id}/stop` | Stop an item for good. Gaffer may in `auto` and `propose` projects, not in `off` or out-of-scope ones |
 | POST | `/api/spend/{id}/resume` | the owner only: ask to resume a paused item. `202` with an approval action; headroom is checked now and again when they approve |
 | POST | `/api/spend/{id}/live` | the owner only: the approved trial is set up and live on the platform. `202` with an approval action |
 | POST | `/api/spend/{id}/review` | Close a trial that ran (on its last day, or once stopped): plan against actual on every line, kept on the item and as an experiment (channel `paid`), posted to Discord |
 | POST | `/api/panels` | Store a model panel (several engines' blind views on one forecast); the combined median, low, high, spread and "models disagree" per line are worked out here. See Model panel |
 | GET | `/api/panels` | Panels, newest first (`subject`, `project`, `limit`); `subject=spend:<id>` also finds the panel attached to that spend item |
+| GET | `/api/panels/eligibility?subject=&project=` | May Gaffer store a panel on this subject: `{"allowed", "why"}`. Gaffer checks before paying for one. In `propose` mode the evidence for a spend proposal (`decision:`, `spend:`) is allowed and a forecast is not. `off` and out-of-scope projects refuse both. An unknown project returns `404` |
 | GET | `/api/panels/{id}` | One panel with its data pack |
 | POST | `/api/panels/{id}/score` | What happened per line (`{"actuals": {"visits": 140}}`): each view's error, the absolute log ratio |
 | GET | `/api/panels/track-record` | Per engine: mean error and count over every scored line |
-| GET | `/api/scorecard` | Is it working: eight weeks of revenue, agent cost, changes shipped, experiments read, and what is stuck waiting |
+| GET | `/api/scorecard` | Eight weeks of revenue, agent cost, changes shipped, experiments read and what is stuck waiting. If historical costs overflow, the affected weekly or overall cost is `null`. |
 | GET | `/api/rollouts` | Each shared pattern across every live project: who has it, who is missing it, who was never checked |
 | GET | `/api/agent/details` | Projects with empty details, most important first (`project`, `limit`) |
 | POST | `/api/agent/projects/{slug}/fill` | The agent fills in empty details (`{"fields": {...}, "evidence": "...", "run_id": 1}`); a detail the owner set is skipped |
@@ -150,8 +162,8 @@ The agent catalogue excludes operator tools and calling a hidden name directly r
 | POST | `/api/agent/runs/skipped` | Record a skipped run with its reason. |
 | POST | `/api/agent/runs/{run_id}/calls` | Reserve a model call estimate against the remaining weekly, per-run and owner budgets. |
 | GET | `/api/agent/runs/{run_id}/calls` | Inspect calls, their estimates and settlements. |
-| PATCH | `/api/agent/calls/{call_id}` | Reconcile once with `cost_usd` (number or null for unknown cost). |
-| POST | `/api/agent/scope` | `{"focus": "earning"}`: the agent sees and changes only projects that earn; `"all"`: every project |
+| PATCH | `/api/agent/calls/{call_id}` | Reconcile once with `cost_usd` (0 to 100,000, matching the run cost range, or null for unknown cost). |
+| POST | `/api/agent/scope` | `{"focus": "earning"}`: the agent sees and changes only projects that earn (and finishes trials already approved elsewhere); `"all"`: every project |
 | GET | `/api/agent/state` | Is the agent paused, and what its runner last reported; `name` is the agent's name, Gaffer |
 | POST | `/api/agent/state` | Pause or resume the agent (`{"paused": true}`); while paused, starting a run is a 409 |
 | POST | `/api/agent/runner` | The runner reports its `schedule`, `model` and `limits`; it cannot change the switch |
@@ -163,7 +175,7 @@ The agent catalogue excludes operator tools and calling a hidden name directly r
 | PATCH | `/api/actions/{id}` | Change an action |
 | POST | `/api/actions/{id}/approve` | Operator only. Spending requires a configured `SP_OWNER_KEY` and the matching `X-Owner-Key`. An owner-setting request also needs the key when configured. |
 | POST | `/api/actions/{id}/reject` | Operator only. Reject a proposal. |
-| GET | `/api/agent/owners` | The projects that have an owner, most important first: `slug`, `name`, `agent_name` ("Gaffer · <Site>"), `stage`, `stage_source` (`auto` or `pinned`), `level`, `cadence`, `live_trial`, `due` (a run is owed by the cadence, or daily while a spend trial is live, and budget remains; `why_not_due` says why not), `last_run_at`, `weekly_budget_usd`, `spent_week_usd`, `remaining_usd`, `kill_on`, `charter_present` |
+| GET | `/api/agent/owners` | The projects that have an owner, most important first: `slug`, `name`, `agent_name` ("Gaffer · <Site>"), `stage`, `stage_source` (`auto` or `pinned`), `level`, `cadence`, `live_trial`, `due` (a run is owed by the cadence, or daily while a spend trial is live, budget remains and the project is in the agent's scope; `why_not_due` says why not), `last_run_at`, `weekly_budget_usd`, `spent_week_usd`, `remaining_usd`, `kill_on`, `charter_present` |
 | GET | `/api/projects/{slug}/owner` | The owner brief: `assigned` (its open agent-owned tasks, worked first), settings, charter, stage with its playbook and why, level with what it may do now, budget, running experiment, funnel (`visit`, `signup`, `checkout`, `paid`, `promo_click`, `cta_click` over the last 7 and 28 days, `null` where not measured), spend, `live_trial`, the last 10 `trial_reviews` from every site and the `calibration` of past trials (each `null` until the spend module exists), the model panel's `panel_track_record`, `radar_outcomes`, `agent_name` and what is waiting for the owner |
 | PATCH | `/api/projects/{slug}/owner` | `owner_enabled`, `stage` (pins it; `null` unpins), `level`, `cadence` (`daily`/`weekly`), `kill_on`, `channel`, `goal_metric`, `charter_md`, `charter_path`, `author`. What gives the owner more room (turning it on, level 2, a stage higher than the one in force, a later or removed kill date) answers `202` and proposes the change to the owner instead (`{field}_request`, posted to Discord); approving that action makes it. The rest is made at once and logged as an action |
 | POST | `/api/projects/{slug}/owner/outcome` | `{"kind": "merged"|"harm", "ref", "detail"}`. A merge's `ref` is a pull request on the project's GitHub repository (`422` otherwise) and counts once (`409` the second time); the third in a row with no harm asks the owner to confirm level 2 (`level_request`). Any harm withdraws that request and sends a level-2 owner back to level 1. `201` |
@@ -194,18 +206,18 @@ The agent catalogue excludes operator tools and calling a hidden name directly r
 | POST | `/api/demand/opportunities/{id}/watch` | `{"watch": true|false}` |
 | POST | `/api/demand/opportunities/{id}/reopen` | operator only (`403` for Gaffer): a dismissed or killed opportunity back on the list |
 | GET | `/api/demand/tests` and `/api/demand/tests/{id}` | The validation tests, each with its bar, dates, task, £25 trial (through the spend path), reviews, and `measured`: what the tracker counted for the page over the test's days (`null` when a figure was not measured, never 0) |
-| PATCH | `/api/demand/tests/{id}` | `page_url` when the page is live (its host joins the idea project, so the collectors count it; `409` for another project's host) and `started_on` (today or later; only the operator backdates) starts the clock; `bar_signup_pct`, `bar_preorders`, `price_gbp` and `days` are operator-only (`403` otherwise) |
+| PATCH | `/api/demand/tests/{id}` | Send `page_url` and `started_on` together to start counting. Gaffer receives `202` pending approval in `propose` mode. Only the operator can backdate or change `bar_signup_pct`, `bar_preorders`, `price_gbp` or `days`. |
 | POST | `/api/demand/tests/{id}/plan` | Plan the build, operator only (`403` for Gaffer), once the test passed (`409` before, or when already planned, or with no brief MVP): one build task per MVP feature on the idea project, the owner's (the first in Now), and the idea project set to `building`. `201` with the test (`build_tasks`, `planned_at`) |
-| POST | `/api/demand/tests/{id}/review` | Day 7: `visits`, `signups`, `preorders` (the measured figures when left out), `cost_gbp`, `verdict` (`build`, `kill`, `extend`) and `why`. `409` before `ends_on`, and for `build` when the bar was not met or, on the sign-up rate alone, with under 100 visitors before two extensions; `422` when a figure was neither sent nor measured. `201` |
+| POST | `/api/demand/tests/{id}/review` | Day 7 review with `visits`, `signups`, `preorders` (measured when omitted), `cost_gbp`, `verdict` (`build`, `kill`, `extend`) and `why`. Returns `201` when filed or `202` pending operator approval. See the review rules below for `409` and `422` responses. |
 | POST | `/api/demand/import` | A Keyword Planner export as JSON `{"csv": "<the file's text>", "filename"}`. `201` with what it matched |
 | GET | `/api/demand/sources` | The radar's sources: status (`connected`, `not_connected`, `failing`, `not_run`), what each last found, and the exact setup step for those not connected |
 | POST | `/api/demand/sources/{collector}/collect` | Collect one radar source now (`radar_hn`, `radar_govuk` ...), even if this week's collection is done; recorded like any collector run. `429` (with `Retry-After`) within 15 minutes of its last collection |
 | GET | `/api/sources` | Collectors and what is not connected; `demand_sources` is the radar's sources (as `GET /api/demand/sources`) |
-| POST | `/api/collect/{name}` | Run one collector now |
-| POST | `/api/sources/revenue-map` | Count a revenue label under a project |
+| POST | `/api/collect/{name}` | Run one collector now. The demand collector requires operator authentication. |
+| POST | `/api/sources/revenue-map` | Map or unmap a revenue label. Worker writes check both the existing project and its replacement. |
 | POST | `/api/ingest/mac` | What the Mac knows |
 | GET | `/api/chat/status` | Is the chat set up: the providers in `SP_CHAT_PROVIDERS` by name, model and host (never a key), which setting is missing when it is not, and which provider answered last |
-| POST | `/api/chat` | Ask a question: `{"message", "conversation_id"?}` is kept as a conversation, `{"messages": [...]}` is answered once and not kept. Returns the reply (`content`), `provider`, `model`, the look-ups it made (`tools`, `looked_at`) and the providers tried (`attempts`). Read-only: it writes only its own conversation tables. `503` when no provider is configured, `502` when none answered |
+| POST | `/api/chat` | Ask a question: `{"message", "conversation_id"?}` is kept as a conversation, `{"messages": [...]}` is answered once and not kept. Returns the reply (`content`), `provider`, `model`, the look-ups it made (`tools`, `looked_at`) and the providers tried (`attempts`). Tools are read-only. The server records conversations and provider usage. `503` when the provider or spending budget is unavailable, `502` when none answered |
 | GET | `/api/chat/conversations` | The kept conversations, newest first |
 | GET | `/api/chat/conversations/{id}` | One conversation with its messages |
 | DELETE | `/api/chat/conversations/{id}` | Delete a conversation and its messages |
@@ -1124,7 +1136,7 @@ A hand-typed point (stored with source `manual`). Posting the same metric and da
 | Field | Type | Notes |
 |---|---|---|
 | `metric` | string | Required. Lowercase letters, digits, underscores (e.g. `subscribers`, `mrr_gbp`, `revenue_gbp`). The per-host names (`visitors`, `views`, `errors`, `callers`, `calls`, `uptime_pct`, `response_ms`) are refused. |
-| `value` | number | Required |
+| `value` | number | Each measurement must be finite and between -1,000,000,000,000 and 1,000,000,000,000. Totals can exceed this range. |
 | `day` | day | Default: today |
 
 ```text
@@ -1160,7 +1172,7 @@ Five resources with the same four routes. `{res}` is one of `goals`, `tasks`, `n
 | `GET /api/{res}` | Every row; `?project={slug}` for one project | `200 {"items": [...]}` |
 | `POST /api/{res}` | Create | `201` the row |
 | `PATCH /api/{res}/{id}` | Change the fields sent | `200` the row |
-| `DELETE /api/{res}/{id}` | Delete | `200 {"deleted": id}` |
+| `DELETE /api/{res}/{id}` | Delete, operator only | `200 {"deleted": id}`; `403` for Gaffer |
 
 In a body, `project` is a slug, or `null` / left out for a portfolio-wide row (experiments must have a project).
 Every row comes back with `project_id`, `project` (slug or `null`) and `project_name`. `PATCH` may move a row to
@@ -3368,8 +3380,9 @@ $3, stage 2 $8, stage 3 or 4 $15, on top of the agent's global caps (`GET /api/a
 
 Most important first: projects customers pay for, then other earning ones, then priority, then the further along.
 `due`: daily (or with a spend trial live, whatever the cadence), no owner run yet today; weekly, none yet this
-week; and budget remains, the agent is not off there and the project is live or building. `why_not_due` says why
-not (`""` when due).
+week; and budget remains, the agent is not off there, the project is in the agent's scope and it is live or building.
+`why_not_due` says why not (`""` when due). Starting a run for a project that is off or out of scope is a `403`, and
+a run already open there can reserve no more model calls (`409`).
 
 ### `GET /api/projects/{slug}/owner`
 
@@ -3573,10 +3586,14 @@ account can sell for several projects; the daily stats files split such an accou
 - `projects[].last_30d` (and `previous_30d`, `month_to_date`): a project's row includes the Stripe payments for
   its own products. A refund comes off the day it was made, so a row can be negative.
 - `sources`: pounds per feed over the last 30 days. A Stripe account is one source, split or not.
+- `unattributed_gbp` gives the 30-day total on no project. Pulse keeps fractional pennies through aggregation.
+  Use this total for display because older snapshots may have rounded each label separately.
 - `unattributed`: money that is on no project. From a split account that is `stripe:<ACCOUNT>:unattributed`
   (payments Stripe has no product for), and `stripe:<ACCOUNT>:<slug>` when the daily stats files name a project
   this app does not have. Either can be put on a project with `POST /api/sources/revenue-map`.
-- `paid.last_30d` is every Stripe pound, on a project or not, and `paid.ads_last_30d` is the rest of the total.
+- `paid.last_30d` is every Stripe pound, on a project or not, net of refunds, plus what was typed in by hand on
+  products a customer pays for, and `paid.ads_last_30d` is the rest of the total.
+- `projects[].share_pct` is worked out from the unrounded amounts. It is `null` when the total rounds to £0.00.
 - `recurring`: monthly recurring revenue on the newest day that carried it, or `null` before Stripe is connected.
   `gbp`, `day`, `subscriptions` and `accounts` are always there. A split account adds `projects` (slug -> pounds
   a month), `products` (one row per Stripe product that has subscribers) and, when some of it is on no project,
@@ -4025,6 +4042,7 @@ The tracker works out the combined figures itself, so the numbers the owner read
   the view. At most 12 views and 40 lines a view; a line's name is letters, digits, `_ . : -`. `skipped` takes
   objects or `"engine: why"` strings; `dropped` (views that timed out or answered with bad JSON) is listed with
   them as `"dropped: <why>"`. `cost_usd` is the sum of the views' costs when left out.
+  Line figures and costs above 1,000,000,000,000 are refused (`422`).
 - Unknown top-level fields are ignored (named in `ignored_fields`), so a newer runner's richer panel is still
   stored; `combined` and `diversity` sent by the runner are worked out again here (`recomputed`). Every problem with
   the views is named in one `422`.
@@ -4135,7 +4153,11 @@ it, and the project's owner brief lists it under `session_learnings`. `needed`, 
 ### `PUT /api/sessions/live`
 
 The Mac's whole list of running item sessions (`item_open.py`: after it opens or finishes one, and every 5 minutes
-from a scheduled `item_open.py status`). It replaces the last list.
+from a scheduled `item_open.py status`). It replaces the previous list for projects the caller can update.
+Protected rows keep their original timestamps and disappear from view after 24 hours. A transferred item can
+replace an expired row when its current project is writable. The tracker lists protected items in `dropped`
+and clears omitted writable sessions even if every reported item is protected. A protected-only report
+returns `403` when there is no writable session to clear. An empty list clears only writable sessions.
 
 ```json
 {"sessions": [{"kind": "task", "ref": 313, "status": "idle", "remote_url": "https://claude.ai/code/session_01AbCd",
@@ -4188,6 +4210,9 @@ task, newest first.
 `unrecorded`: this week's sessions with no ending after 12 hours (a session nobody recorded cannot teach anything).
 
 ### `GET /api/sessions/brief?kind=task&ref=313`
+
+`can_log` says whether the current credential may record session events. When false, `sp work start` prints
+a read-only brief and skips logging. Only the operator can log work on that protected project.
 
 What `sp work start` prints: `item` (the task or action as stored, with its effective `risk`), `project` (slug, name,
 url, repo, local_path, agent_mode, status; `null` for a portfolio-wide item), `folder`, `open_in_claude`, `charter`
@@ -4315,6 +4340,13 @@ is live, `PATCH /api/demand/tests/{id}` with `page_url` and `started_on`:
   ahead; only the operator sets an earlier day (`422` otherwise), so a test is never backdated to be
   reviewed at once.
 
+On a `propose` project Gaffer submits exactly those two fields together. The response is `202` with an
+`action_id`. A new proposal is announced on Discord like any other. A retry is not. The operator approves or rejects the immutable `demand_start` action on the Gaffer page.
+Until approval, the host stays unattached and the test stays `building`. Approval checks the host, date and
+project permissions again. If the date has passed, reject the proposal and submit a fresh one or set the
+date directly as operator. Identical retries return the same ID. A different pending start returns `409`.
+Changes to the test supersede a pending start.
+
 Each test carries `measured`, what the tracker counted for the page from `started_on` to the day before `ends_on`, cut
 at the last complete day of traffic (`null` before the page is live or before its first day is complete):
 
@@ -4332,7 +4364,8 @@ A £25 trial for it goes through the spend path (`POST /api/projects/{idea slug}
 idea project is `propose`, so the trial waits for the owner's approval and is never approved under their delegated limits.
 The test shows that trial's status, and says so when it waits because the portfolio has no room. While a test the owner
 started is open (`building` or `running`) its idea project is in Gaffer's scope even when the scope is `earning`,
-so the trial can be proposed before the owner chooses a revenue model.
+so the trial can be proposed before the owner chooses a revenue model. A trial they approved keeps it in scope after
+the test closes, until the trial is reviewed.
 
 `POST /api/demand/tests/{id}/review` on or after `ends_on`:
 
@@ -4348,6 +4381,17 @@ when only the sign-up rate meets it, at least 100 visitors, until the test has b
 console, may pass it on fewer). `kill` makes the opportunity `killed` for good (the owner can reopen it); `extend` runs it
 another `days`, at most twice. The credential determines the author. In tokenless mode a claim of `owner` from outside the console is recorded as `api`. The review is written into the test (`reviews`), the opportunity (`outcome`, and `reason` and `decided_by`
 for a verdict) and a note on the idea project.
+
+For Gaffer on a `propose` project, a valid review returns `202` with `action_id` and `verdict`. The test stays
+running. The operator can approve or reject the `demand_review` action on the Gaffer page. Approval records
+the review and completes the action in the same transaction. Rejection leaves the test unchanged. Retrying the
+same proposal returns its action ID. A different proposal while one is pending returns `409`. Changing the
+test or filing a direct review supersedes the pending action. A switched-off project blocks both submission by
+Gaffer and approval of an outstanding proposal.
+
+`review_request` gives the action ID (`action_id`) and status (`proposed` or `rejected`) for the current
+terms, or `null`. The runner skips pending and rejected requests. A change to the test clears that reference,
+so the next pass can propose a fresh verdict even if `ends_on` stayed the same.
 
 ### `POST /api/demand/import`
 
@@ -4808,6 +4852,11 @@ attributed to hosts, a Stripe account to the project it is mapped to (`POST /api
 else is kept as unattributed. `missing` names the money and traffic sources the job has no key for; each becomes a
 `not_connected` entry. `SPEC.md` has the details.
 
+Pulse checks each amount after converting minor units. An invalid amount is skipped without dropping other
+accounts. The £1 trillion measurement limit applies to each input, so a combined daily total may exceed it.
+The tracker can recover older unattributed totals from the saved label breakdown. Recollect the original
+day files to rebuild project totals that were combined before input validation.
+
 ### `POST /api/sources/revenue-map`
 
 Count a revenue label under a project. Body: `label` (as listed in `revenue.unattributed`) and `project` (a slug,
@@ -4880,11 +4929,14 @@ Response `404`:
 
 ### `POST /api/ingest/mac`
 
-Sent by `sync/mac_sync.py`. All three lists are optional; unknown keys are ignored.
+Sent by `sync/mac_sync.py`. All lists are optional and unknown keys are ignored. The response lists protected
+matches under `skipped`, with `kind`, `key` and `project_id`. These matches leave project data, domain costs
+and inbox entries untouched. Other matches in the same request still take effect, including writable projects
+sharing a checkout with a protected project.
 
 | List | Item fields | Matched to a project when | Then |
 |---|---|---|---|
-| `repos` | `path` (required), `name`, `remote`, `last_commit`, `commits_7d`, `commits_30d`, `dirty` | `local_path` is the same place (`~/dev/x` equals `/Users/<name>/dev/x`), else `repo` is the same GitHub repo as `remote`. Every project that matches gets the numbers (two projects can share one repository); `repos.matched` still counts repos | Today's `commits` (= `commits_7d`) and `commits_30d` metrics (source `mac`); `last_commit` feeds `last_push`; an empty `local_path` / `repo` is filled in |
+| `repos` | `path` (required), `name`, `remote`, `last_commit`, `commits_7d`, `commits_30d`, `dirty` | `local_path` is the same place (`~/dev/x` equals `/Users/<name>/dev/x`), else `repo` is the same GitHub repo as `remote`. Each writable match gets the numbers. `repos.matched` counts each updated checkout once | Today's `commits` (= `commits_7d`) and `commits_30d` metrics (source `mac`); `last_commit` feeds `last_push`; an empty `local_path` / `repo` is filled in |
 | `hlsites` | `url` (required), `title`, `kind`, `listed`, `updated` | the project's `url` is the same page, or the site is at the root of one of its hosts | Nothing more |
 | `railway` | `project` (required), `services` | a project hosted on `railway` has that slug or name | Nothing more |
 
@@ -4951,6 +5003,7 @@ Response `200`:
     "matched": 1,
     "discovered": 0
   },
+  "skipped": [],
   "matched": [
     {
       "kind": "local_repo",

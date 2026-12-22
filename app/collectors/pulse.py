@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from .. import config, db
+from ..logic.util import MAX_VALUE, valid_number
 from . import common, net
 
 METRICS = ("visitors", "views", "errors", "callers", "calls")
@@ -30,18 +31,26 @@ UNATTRIBUTED = "unattributed"
 
 
 def _num(v) -> float | None:
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+    return float(v) if valid_number(v) else None
+
+
+def _money(raw, scale=1.0) -> float | None:
+    """Apply the measurement limit in major currency units, before adding accounts or sites."""
+    if type(raw) not in (int, float) or not -MAX_VALUE * 100 <= raw <= MAX_VALUE * 100:
         return None
-    return float(v)
+    amount = raw * scale
+    return amount if valid_number(amount) else None
 
 
 def _is_host_map(d) -> bool:
     return (isinstance(d, dict) and bool(d)
-            and all(isinstance(k, str) and "." in k and _num(v) is not None for k, v in d.items()))
+            and all(isinstance(k, str) and "." in k for k in d)
+            and any(type(v) in (int, float) for v in d.values()))
 
 
 @dataclass
 class Revenue:
+    inputs: int = 0                               # number of individual values checked for this day
     hosts: dict = field(default_factory=dict)      # host -> pounds
     labels: dict = field(default_factory=dict)     # 'adsense', 'stripe:rls_global' -> pounds not tied to a host
     other: dict = field(default_factory=dict)      # currency -> amount in that currency (no conversion)
@@ -50,7 +59,7 @@ class Revenue:
 
     @property
     def total_gbp(self) -> float:
-        return round(sum(self.hosts.values()) + sum(self.labels.values()), 2)
+        return math.fsum((*self.hosts.values(), *self.labels.values()))
 
 
 def parse_revenue(revenue) -> Revenue:
@@ -65,13 +74,12 @@ def parse_revenue(revenue) -> Revenue:
     if not isinstance(revenue, dict):
         return out
     for name, node in revenue.items():
-        n = _num(node)
+        n = _money(node)
         if n is not None:                                   # "adsense": 8.64
+            out.inputs += 1
             out.labels[str(name)] = out.labels.get(str(name), 0.0) + n
         else:
             _block(str(name), node, out, depth=0)
-    out.hosts = {h: round(v, 4) for h, v in out.hosts.items()}
-    out.labels = {k: round(v, 4) for k, v in out.labels.items()}
     return out
 
 
@@ -90,45 +98,58 @@ def _block(name: str, node, out: Revenue, depth: int) -> None:
         site_map = next((v for k, v in node.items() if k not in ("month", "mrr") and _is_host_map(v)), None)
 
     if isinstance(day, dict):                               # Stripe account: {"day": {"gbp": 1234, "usd": 500}}
-        totals = {str(c).lower(): v * 0.01 for c, raw in day.items() if (v := _num(raw)) is not None}
-    elif _num(day) is not None:                             # AdSense: {"currency": "gbp", "day": 864}
-        totals = {currency: _num(day) * scale}
-    elif _num(node.get("gbp")) is not None:                 # the spec's shape, already pounds
-        totals, currency, scale = {"gbp": _num(node["gbp"])}, "gbp", 1.0
+        totals = {str(c).lower(): v for c, raw in day.items() if (v := _money(raw, 0.01)) is not None}
+    elif (amount := _money(day, scale)) is not None:        # AdSense: {"currency": "gbp", "day": 864}
+        totals = {currency: amount}
+    elif (amount := _money(node.get("gbp"))) is not None:   # the spec's shape, already pounds
+        totals, currency, scale = {"gbp": amount}, "gbp", 1.0
     elif site_map is not None:
-        totals = {currency: sum(_num(v) for v in site_map.values()) * scale}
+        if currency == "gbp":
+            _add_hosts(out, name, site_map, scale)
+            return
+        amounts = [v for raw in site_map.values() if (v := _money(raw, scale)) is not None]
+        out.inputs += len(amounts)
+        out.other[currency] = round(out.other.get(currency, 0.0) + sum(amounts), 4)
+        return
     else:                                                   # a group of accounts: "stripe": {label: {...}}
         for k, v in node.items():
             if isinstance(v, dict):
                 _block(f"{name}:{k}", v, out, depth + 1)
         return
 
+    out.inputs += len(totals)
     for cur, amount in totals.items():
         if cur != "gbp":
             out.other[cur] = round(out.other.get(cur, 0.0) + amount, 4)
-    pounds = totals.get("gbp", 0.0)
+    pounds = totals.get("gbp")
     if isinstance(day, dict) and isinstance(node.get("projects"), dict):
         _split(out, name, node["projects"], pounds)
         return
     by_host = 0.0
     if site_map is not None and currency == "gbp":
         by_host = _add_hosts(out, name, site_map, scale)
+    if pounds is None:
+        return
     rest = pounds - by_host
-    if abs(rest) >= 0.005 or (site_map is None and "gbp" in totals):
+    # Keep even part of a penny: a small daily remainder adds up. Only floating point noise is dropped, so the
+    # relative tolerance is a few dozen times a float's own precision and is no more than a penny at a trillion pounds.
+    if not math.isclose(pounds, by_host, rel_tol=1e-14, abs_tol=1e-9) or (site_map is None and "gbp" in totals):
         out.labels[name] = out.labels.get(name, 0.0) + rest
 
 
-def _split(out: Revenue, name: str, projects: dict, pounds: float) -> None:
+def _split(out: Revenue, name: str, projects: dict, pounds: float | None) -> None:
     """A Stripe account split by product: one label per project (`stripe:SHARED:quillmate`), and whatever of the
     account's day is on no project as `stripe:SHARED:unattributed`. That last one is worked out as the
     difference, so the parts always add up to the account and no pound is lost between the two."""
     parts = {}
     for slug, part in projects.items():
         day = part.get("day") if isinstance(part, dict) else None
-        pence = _num(day.get("gbp")) if isinstance(day, dict) else None
-        if pence:
-            parts[str(slug)] = pence * 0.01
-    rest = pounds - sum(parts.values())
+        amount = _money(day.get("gbp"), 0.01) if isinstance(day, dict) else None
+        if amount:
+            parts[str(slug)] = amount
+    out.inputs += len(parts)
+    # Stripe's product split is in whole pence. Remove subtraction noise here, before mixing in ad earnings.
+    rest = round(pounds - math.fsum(parts.values()), 2) if pounds is not None else 0
     if abs(rest) >= 0.005:
         parts[None] = rest
     for slug, amount in parts.items():
@@ -144,18 +165,21 @@ def source_totals(revenue) -> dict:
     for name, node in revenue.items() if isinstance(revenue, dict) else []:
         one = parse_revenue({name: node})
         if one.hosts:
-            out[str(name)] = round(one.total_gbp, 2)
+            out[str(name)] = one.total_gbp
             continue
         for label, amount in one.labels.items():
-            label = one.split[label][0] if label in one.split else label
-            out[label] = round(out.get(label, 0.0) + amount, 2)
-    return {name: amount for name, amount in out.items() if abs(amount) >= 0.005}
+            if label in one.split:
+                account = one.split[label][0]
+                out[account] = round(out.get(account, 0.0) + amount, 2)
+            else:
+                out[label] = out.get(label, 0.0) + amount
+    return {name: amount for name, amount in out.items() if amount}
 
 
 def _mrr_gbp(node) -> float:
     mrr = node.get("mrr") if isinstance(node, dict) else None
-    pence = _num(mrr.get("gbp")) if isinstance(mrr, dict) else None
-    return round(pence * 0.01, 2) if pence else 0.0
+    amount = _money(mrr.get("gbp"), 0.01) if isinstance(mrr, dict) else None
+    return round(amount, 2) if amount else 0.0
 
 
 def recurring(revenue, day: str) -> dict | None:
@@ -203,16 +227,19 @@ def recurring(revenue, day: str) -> dict | None:
 
 
 def _add_hosts(out: Revenue, name: str, site_map: dict, scale: float) -> float:
-    added = 0.0
+    added = []
     for raw, value in site_map.items():
-        amount = _num(value) * scale
+        amount = _money(value, scale)
+        if amount is None:
+            continue
+        out.inputs += 1
         host = net.norm_host(raw)
         if net.trackable(host):
             out.hosts[host] = out.hosts.get(host, 0.0) + amount
         else:
             out.labels[f"{name}:{raw}"] = out.labels.get(f"{name}:{raw}", 0.0) + amount
-        added += amount
-    return added
+        added.append(amount)
+    return math.fsum(added)
 
 
 def _slugish(text) -> str:
@@ -333,12 +360,14 @@ def collect(conn) -> str:
                     per_project[pid] = per_project.get(pid, 0.0) + amount
             for pid, amount in per_project.items():
                 if (pid, day, "revenue_gbp") not in kept:
-                    db.put_project_metric(conn, pid, day, "revenue_gbp", round(amount, 2), "pulse")
+                    db.put_project_metric(conn, pid, day, "revenue_gbp", amount, "pulse",
+                                          input_count=rev.inputs)
             revenue_days[day] = {
+                "input_count": rev.inputs,
                 "total_gbp": rev.total_gbp,
-                "attributed_gbp": round(sum(per_project.values()), 2),
-                "unattributed_gbp": round(sum(loose.values()), 2),
-                "unattributed": {k: round(v, 2) for k, v in sorted(loose.items())},
+                "attributed_gbp": math.fsum(per_project.values()),
+                "unattributed_gbp": math.fsum(loose.values()),
+                "unattributed": dict(sorted(loose.items())),
                 "other_currencies": rev.other,
                 "sources": source_totals(data.get("revenue")),
             }

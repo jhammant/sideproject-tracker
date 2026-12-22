@@ -10,7 +10,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from app.logic import chat, chat_tools  # noqa: E402
-from chat_support import FIRST, KEY, SECOND, client, models, no_network, says, wants  # noqa: E402,F401
+from app import config  # noqa: E402
+from chat_support import FIRST, KEY, OPERATOR, SECOND, configure_budget  # noqa: E402
+from chat_support import client, models, no_network, says, wants  # noqa: E402,F401
 from test_api_support import sql  # noqa: E402
 
 EVERY_TOOL = [("portfolio_summary", {}), ("revenue_breakdown", {}), ("list_projects", {}),
@@ -21,7 +23,7 @@ EVERY_TOOL = [("portfolio_summary", {}), ("revenue_breakdown", {}), ("list_proje
 def snapshot(test_client) -> dict:
     """Every row of every table the chat does not own."""
     tables = [r["name"] for r in sql(test_client, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-              if not r["name"].startswith(("chat_", "sqlite_"))]
+              if r["name"] != "api_audit" and not r["name"].startswith(("chat_", "sqlite_"))]
     return {table: sql(test_client, f"SELECT * FROM {table} ORDER BY 1, 2") for table in tables}
 
 
@@ -106,15 +108,16 @@ def test_a_conversation_is_kept_listed_read_continued_and_deleted(client, models
     assert client.get(f"/api/chat/conversations/{cid}").status_code == 404
 
 
-def test_a_conversation_is_still_there_after_a_restart(tmp_path, models):
+def test_a_conversation_is_still_there_after_a_restart(tmp_path, models, monkeypatch):
     from fastapi.testclient import TestClient
     from chat_support import with_chat
     from test_api_support import make_app
+    configure_budget(monkeypatch)
     models(first=[says("Kept.")])
-    with TestClient(with_chat(make_app(tmp_path))) as before:
+    with TestClient(with_chat(make_app(tmp_path)), base_url="http://127.0.0.1:8765", headers=OPERATOR) as before:
         cid = before.post("/api/chat", json={"message": "Remember this"}).json()["conversation_id"]
 
-    with TestClient(with_chat(make_app(tmp_path))) as after:
+    with TestClient(with_chat(make_app(tmp_path)), base_url="http://127.0.0.1:8765", headers=OPERATOR) as after:
         read = after.get(f"/api/chat/conversations/{cid}").json()
 
     assert [m["content"] for m in read["messages"]] == ["Remember this", "Kept."]
@@ -239,3 +242,65 @@ def test_scrub_removes_keys_whatever_their_shape():
     cleaned = chat.scrub(text, (KEY,))
 
     assert cleaned == "key [key], [key], token [key] and a long one [key]"
+
+
+@pytest.mark.parametrize("setting,value", [
+    ("SP_CHAT_WEEKLY_USD", ""), ("SP_CHAT_WEEKLY_USD", "0"), ("SP_CHAT_MAX_CALL_USD", ""),
+    ("SP_CHAT_MAX_CALL_USD", "1e308"), ("SP_CHAT_WEEKLY_USD", "NaN"),
+])
+def test_missing_or_invalid_budget_never_reaches_a_provider(client, monkeypatch, models, setting, value):
+    fake = models(first=[says("unused")])
+    monkeypatch.setenv(setting, value)
+
+    status = client.get("/api/chat/status").json()
+    response = client.post("/api/chat", json={"message": "Hello"})
+
+    assert not status["configured"] and not status["budget"]["allowed"]
+    assert response.status_code == 503 and setting in response.json()["detail"]
+    assert not fake.requests
+
+
+def test_tokenless_loopback_cannot_use_the_provider_even_with_a_budget(client, models, monkeypatch):
+    fake = models(first=[says("unused")])
+    monkeypatch.setattr(config, "ACCESS_TOKEN", "")
+
+    responses = [client.post(path, json=body, headers={"Authorization": ""}) for path, body in [
+        ("/api/chat", {"message": "Hello"}), ("/api/collect/demand", None), ("/api/demand/refresh", None)]]
+
+    assert [response.status_code for response in responses] == [403, 403, 403]
+    assert not fake.requests
+
+
+def test_every_tool_round_and_fallback_is_reserved_before_sending(client, models, monkeypatch):
+    monkeypatch.setenv("SP_CHAT_WEEKLY_USD", "0.02")
+
+    def first(request):
+        assert sql(client, "SELECT reserved_microusd FROM chat_provider_calls") == [{"reserved_microusd": 10000}]
+        return wants(("portfolio_summary", {}))
+
+    fake = models(first=[first, httpx.Response(503)], second=[says("unused fallback")])
+
+    failed = client.post("/api/chat", json={"message": "Check my portfolio"})
+    retry = client.post("/api/chat", json={"message": "Try again"})
+
+    assert failed.status_code == retry.status_code == 503
+    assert "weekly" in retry.json()["detail"]
+    assert len(fake.requests) == 2
+    assert client.get("/api/chat/status").json()["budget"]["reserved_usd"] == 0.02
+
+
+def test_stateless_chat_accounts_for_usage_without_keeping_prompt_text(client, models, monkeypatch):
+    monkeypatch.setenv("SP_CHAT_WEEKLY_USD", "0.01")
+    data = says("Answer").json()
+    data["usage"] = {"prompt_tokens": 12, "completion_tokens": 3}
+    fake = models(first=[httpx.Response(200, json=data)])
+    body = {"messages": [{"role": "user", "content": "Question"}]}
+
+    response = client.post("/api/chat", json=body)
+    retry = client.post("/api/chat", json=body)
+
+    assert response.status_code == 200 and retry.status_code == 503
+    assert len(fake.requests) == 1
+    assert sql(client, "SELECT input_tokens, output_tokens FROM chat_provider_calls") == [
+        {"input_tokens": 12, "output_tokens": 3}]
+    assert not sql(client, "SELECT id FROM chat_messages")

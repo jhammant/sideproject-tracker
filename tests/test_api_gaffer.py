@@ -649,3 +649,18 @@ def test_panel_maths_helpers():
     assert panels.error_of(50, 100) == panels.error_of(200, 100) == (math.log(2), False)
     assert panels.error_of(0, 0) == (0.0, True)
     assert panels.error_of(-1, 3) == (None, False)
+
+
+@pytest.mark.parametrize("views, problem", [
+    ([view("claude", {"visits": (1, 2, 3)}, cost_usd=1e308), view("codex", {"visits": (1, 2, 3)}, cost_usd=1e308)],
+     "views[1].cost_usd"),
+    ([view(engine, {"visits": (1, 2, 3)}, cost_usd=6e11) for engine in ("claude", "codex")], "cost_usd: the views"),
+    ([view(engine, {"visits": (1, 1e308, 1e308)}) for engine in ("claude", "codex")], "views[0].lines.visits"),
+])
+def test_a_panel_with_figures_too_large_to_combine_is_refused_and_not_stored(client, views, problem):
+    # Act
+    refused = store_panel(client, views=views)
+
+    # Assert
+    assert refused.status_code == 422 and problem in refused.json()["detail"]
+    assert client.get("/api/panels").json()["panels"] == []

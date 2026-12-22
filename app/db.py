@@ -10,6 +10,7 @@ from . import config
 SCHEMA = Path(__file__).with_name("schema.sql")
 # Columns added after the first release: CREATE TABLE IF NOT EXISTS leaves an existing table as it was.
 ADDED_COLUMNS = (("projects", "category", "TEXT NOT NULL DEFAULT ''"),
+                 ("project_metrics", "input_count", "INTEGER NOT NULL DEFAULT 1"),
                  ("agent_runs", "skipped", "INTEGER NOT NULL DEFAULT 0"),
                  ("agent_runs", "cost_usd", "REAL"), ("agent_runs", "turns", "INTEGER"),
                  # owners (22 Nov 2026): an owner's run is for one project; an owner's tests are read on a date
@@ -166,11 +167,13 @@ def put_host_metric(conn, host: str, day: str, metric: str, value: float, source
     )
 
 
-def put_project_metric(conn, project_id: int, day: str, metric: str, value: float, source: str) -> None:
+def put_project_metric(conn, project_id: int, day: str, metric: str, value: float, source: str, *,
+                       input_count: int = 1) -> None:
     conn.execute(
-        "INSERT INTO project_metrics(project_id, day, metric, value, source) VALUES(?,?,?,?,?) "
-        "ON CONFLICT(project_id, day, metric) DO UPDATE SET value=excluded.value, source=excluded.source",
-        (project_id, day, metric, float(value), source),
+        "INSERT INTO project_metrics(project_id, day, metric, value, source, input_count) VALUES(?,?,?,?,?,?) "
+        "ON CONFLICT(project_id, day, metric) DO UPDATE SET value=excluded.value, source=excluded.source, "
+        "input_count=excluded.input_count",
+        (project_id, day, metric, float(value), source, input_count),
     )
 
 

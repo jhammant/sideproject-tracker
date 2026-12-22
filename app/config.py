@@ -77,6 +77,7 @@ OWNER_KEY = env("SP_OWNER_KEY")
 ACCESS_TOKEN = env("SP_ACCESS_TOKEN").strip()
 AGENT_TOKEN = env("SP_AGENT_TOKEN").strip()
 REQUIRE_TOKEN = env("SP_REQUIRE_TOKEN") == "1"
+INTERNAL_HOSTS = env_list("SP_INTERNAL_HOSTS", "web:8080,sideprojects:8080")
 # The console's address, put in Discord messages so a link opens it.
 SITE_URL = env("SP_SITE_URL", "http://127.0.0.1:8765").rstrip("/")
 USER_AGENT = env("SP_USER_AGENT", "sideprojects-monitor/1.0")

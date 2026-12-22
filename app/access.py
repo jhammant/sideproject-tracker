@@ -3,6 +3,7 @@ import base64
 import hmac
 from contextvars import ContextVar
 from ipaddress import ip_address
+from urllib.parse import urlsplit
 
 from click import get_current_context
 from fastapi import HTTPException, Request
@@ -12,6 +13,12 @@ from . import config
 
 # Also available to action writers called several layers below the HTTP handler.
 actor = ContextVar("credential_actor", default=None)
+
+
+def model_route(route: tuple[str, str], path_params) -> bool:
+    return (route in {("POST", "/api/chat"), ("POST", "/api/demand/refresh")}
+            or (route == ("POST", "/api/collect/{name}") and (path_params or {}).get("name") == "demand"))
+
 
 # FastAPI's matched route template, never a test against the caller's raw URL.
 OWNER_ROUTES = {
@@ -27,7 +34,7 @@ OWNER_ROUTES = {
     ("POST", "/api/demand/opportunities/{opportunity_id}/test"),
     ("POST", "/api/demand/opportunities/{opportunity_id}/reopen"),
     ("POST", "/api/demand/tests/{test_id}/plan"),
-}
+} | {("DELETE", f"/api/{resource}/{{row_id}}") for resource in ("goals", "tasks", "notes", "experiments", "costs")}
 # These endpoints also accept ordinary agent work.
 OWNER_FIELDS = {
     ("PATCH", "/api/projects/{slug}"): {"agent_mode", "revenue_model", "status", "launched_on"},
@@ -36,15 +43,15 @@ OWNER_FIELDS = {
 
 
 def requires_operator(route: tuple[str, str], fields=(), path_params=None) -> bool:
-    return (route in OWNER_ROUTES
+    return (model_route(route, path_params) or route in OWNER_ROUTES
             or bool(OWNER_FIELDS.get(route, set()).intersection(fields))
             or (route == ("POST", "/api/collect/{name}") and (path_params or {}).get("name") == "stage"))
 
 
 async def enforce_authority(request: Request) -> None:
-    if actor.get() != "gaffer":
-        return
     route = request.method, request.scope["route"].path
+    if actor.get() == "owner" or (actor.get() is None and not model_route(route, request.path_params)):
+        return
     body = await request.json() if route in OWNER_FIELDS and await request.body() else {}
     if requires_operator(route, body if isinstance(body, dict) else (), request.path_params):
         raise HTTPException(403, "this operation requires the operator credential (SP_ACCESS_TOKEN)")
@@ -70,6 +77,28 @@ def validate_bind(host: str | None) -> None:
     if config.REQUIRE_TOKEN or not loopback:
         raise RuntimeError("Set SP_ACCESS_TOKEN before starting with a non-loopback or unknown bind address "
                            "or SP_REQUIRE_TOKEN=1. For local use, run make run on 127.0.0.1.")
+
+
+def allowed_host(host: str) -> bool:
+    """Internal worker addresses require authentication even on a loopback bind."""
+    if config.ACCESS_TOKEN and host.strip().lower() in config.INTERNAL_HOSTS:
+        return True
+    try:
+        hostname = urlsplit(f"//{host.strip()}").hostname
+        configured = urlsplit(config.SITE_URL).hostname
+    except ValueError:
+        return False
+    if not hostname:
+        return False
+    hostname = hostname.rstrip(".").lower()
+    if configured and hostname == configured.rstrip(".").lower():
+        return True
+    if hostname == "localhost":
+        return True
+    try:
+        return ip_address(hostname).is_loopback
+    except ValueError:
+        return False
 
 
 def credential(headers, *, bearer_only=False) -> str | None:

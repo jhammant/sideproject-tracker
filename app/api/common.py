@@ -5,7 +5,7 @@ from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from .. import access, db
-from ..logic import projects as project_logic
+from ..logic import agent as agent_logic, projects as project_logic
 
 
 def audit_write(conn, method: str, path: str) -> None:
@@ -32,15 +32,21 @@ def get_conn(request: Request):
 Conn = Depends(get_conn)
 
 
-def project_or_404(conn: sqlite3.Connection, slug: str) -> dict:
+def authorize_project_id(conn: sqlite3.Connection, project_id: int | None) -> None:
+    agent_logic.check_write_id(conn, project_id)
+
+
+def project_or_404(conn: sqlite3.Connection, slug: str, *, write: bool = False) -> dict:
     project = project_logic.by_slug(conn, slug)
     if not project:
         raise HTTPException(404, f"no project with the slug '{slug}'")
+    if write:
+        agent_logic.check_write(conn, project)
     return project
 
 
-def project_id_for(conn: sqlite3.Connection, slug: str | None) -> int | None:
-    return project_or_404(conn, slug)["id"] if slug else None
+def project_id_for(conn: sqlite3.Connection, slug: str | None, *, write: bool = False) -> int | None:
+    return project_or_404(conn, slug, write=write)["id"] if slug else None
 
 
 def row_or_404(conn: sqlite3.Connection, table: str, row_id: int, what: str) -> dict:

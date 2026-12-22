@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .. import access
-from ..logic.util import METRIC_RE, SLUG_RE, parse_day
+from ..logic.util import MAX_VALUE, METRIC_RE, SLUG_RE, parse_day
 
 Kind = Literal["product", "site", "game", "api", "oss", "tool", "idea"]
 Status = Literal["idea", "building", "live", "paused", "retired"]
@@ -47,10 +47,11 @@ Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_
 Score = Annotated[int, Field(ge=1, le=10)]
 Priority = Annotated[int, Field(ge=1, le=5)]
 Category = Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)]
+Number = Annotated[float, Field(ge=-MAX_VALUE, le=MAX_VALUE, allow_inf_nan=False)]
 
 
 class Body(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     @model_validator(mode="before")
     @classmethod
@@ -77,7 +78,7 @@ class ProjectFields(Body):
     hosting: Line = ""
     revenue_model: RevenueModel = ""
     north_star: Line = ""
-    north_star_target: float | None = None
+    north_star_target: Number | None = None
     priority: Priority = 3
     agent_mode: AgentMode = "auto"
     tags: list[Tag] = Field(default_factory=list, max_length=20)
@@ -103,7 +104,7 @@ class ProjectPatch(Body):
     hosting: Line | None = None
     revenue_model: RevenueModel | None = None
     north_star: Line | None = None
-    north_star_target: float | None = None
+    north_star_target: Number | None = None
     priority: Priority | None = None
     agent_mode: AgentMode | None = None
     tags: list[Tag] | None = Field(default=None, max_length=20)
@@ -123,7 +124,7 @@ class HostPatch(Body):
 
 class MetricPoint(Body):
     metric: Annotated[str, StringConstraints(strip_whitespace=True), AfterValidator(_metric)]
-    value: float
+    value: Number
     day: Day | None = None                         # today when left out
 
 
@@ -133,8 +134,8 @@ class GoalCreate(Body):
     project: Slug | None = None
     title: Title
     metric: Line = ""
-    baseline: float | None = None
-    target: float | None = None
+    baseline: Number | None = None
+    target: Number | None = None
     due: Day | None = None
     status: Literal["open", "hit", "missed", "dropped"] = "open"
 
@@ -143,14 +144,14 @@ class GoalPatch(Body):
     project: Slug | None = None
     title: Title | None = None
     metric: Line | None = None
-    baseline: float | None = None
-    target: float | None = None
+    baseline: Number | None = None
+    target: Number | None = None
     due: Day | None = None
     status: Literal["open", "hit", "missed", "dropped"] | None = None
 
 
 class GoalValue(Body):
-    value: float
+    value: Number
     day: Day | None = None                         # today when left out
 
 
@@ -165,7 +166,7 @@ class TaskCreate(Body):
     kind: Literal["build", "growth", "ops", "fix"] = "build"
     owner: Author = "owner"
     priority: Priority = 3
-    position: float | None = None                  # end of its lane when left out
+    position: Number | None = None                  # end of its lane when left out
     due: Day | None = None
 
 
@@ -177,7 +178,7 @@ class TaskPatch(Body):
     kind: Literal["build", "growth", "ops", "fix"] | None = None
     owner: Author | None = None
     priority: Priority | None = None
-    position: float | None = None
+    position: Number | None = None
     due: Day | None = None
 
 
@@ -215,9 +216,9 @@ class ExperimentCreate(Body):
     change: Markdown = ""
     channel: Channel = ""
     metric: Line = ""
-    baseline: float | None = None
-    target: float | None = None
-    result: float | None = None
+    baseline: Number | None = None
+    target: Number | None = None
+    result: Number | None = None
     status: ExperimentStatus = "idea"
     verdict: Verdict = ""
     impact: Score = 5
@@ -239,9 +240,9 @@ class ExperimentPatch(Body):
     change: Markdown | None = None
     channel: Channel | None = None
     metric: Line | None = None
-    baseline: float | None = None
-    target: float | None = None
-    result: float | None = None
+    baseline: Number | None = None
+    target: Number | None = None
+    result: Number | None = None
     status: ExperimentStatus | None = None
     verdict: Verdict | None = None
     impact: Score | None = None
@@ -259,7 +260,7 @@ class ExperimentPatch(Body):
 class CostCreate(Body):
     project: Slug | None = None                    # null = shared across projects
     item: Title
-    amount_gbp: Annotated[float, Field(ge=0)] = 0
+    amount_gbp: Annotated[float, Field(ge=0, le=MAX_VALUE, allow_inf_nan=False)] = 0
     period: Literal["month", "year", "once"] = "month"
     renews_on: Day | None = None
     note: Markdown = ""
@@ -268,7 +269,7 @@ class CostCreate(Body):
 class CostPatch(Body):
     project: Slug | None = None
     item: Title | None = None
-    amount_gbp: Annotated[float, Field(ge=0)] | None = None
+    amount_gbp: Annotated[float, Field(ge=0, le=MAX_VALUE, allow_inf_nan=False)] | None = None
     period: Literal["month", "year", "once"] | None = None
     renews_on: Day | None = None
     note: Markdown | None = None
@@ -344,7 +345,7 @@ class CallReservation(Body):
 
 
 class CallSettlement(Body):
-    cost_usd: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None
+    cost_usd: Annotated[float, Field(ge=0, le=100_000, allow_inf_nan=False)] | None
 
 
 class SkippedRun(Body):
@@ -402,7 +403,7 @@ class ProjectDetails(Body):
     hosting: Line | None = None
     launched_on: Day | None = None
     north_star: Line | None = None
-    north_star_target: float | None = None
+    north_star_target: Number | None = None
     tags: list[Tag] | None = Field(default=None, max_length=20)
 
 

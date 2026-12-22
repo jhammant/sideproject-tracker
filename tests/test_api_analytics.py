@@ -41,7 +41,7 @@ def client(tmp_path):
     app = FastAPI()
     app.state.db_path = path
     app.include_router(analytics_api.router)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1:8765") as test_client:
         yield test_client
 
 

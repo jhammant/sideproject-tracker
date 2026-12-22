@@ -28,9 +28,10 @@ import re
 import sqlite3
 import statistics
 
-from .. import db
+from .. import access, db
+from . import agent
 from .agent import Refused
-from .util import insert, update
+from .util import MAX_VALUE, insert, sum_numbers, update, valid_number
 
 SUBJECT = re.compile(r"^(spend|forecast|decision|demand):[A-Za-z0-9_.:-]{1,120}$")
 LINE = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
@@ -62,8 +63,14 @@ def loaded(text, default):
     return found if isinstance(found, type(default)) else default
 
 
-def number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+def check_cost(raw, where: str, problems: list[str]) -> float | None:
+    """What a view cost, or None when it gave no price. A price outside the tracker's range is a problem."""
+    if type(raw) not in (int, float) or raw < 0:
+        return None
+    if not valid_number(raw):
+        problems.append(f"{where}.cost_usd: at most {MAX_VALUE:,}")
+        return None
+    return float(raw)
 
 
 def words(value, limit: int = MAX_TEXT) -> str:
@@ -109,8 +116,8 @@ def clean_view(raw, at: int, problems: list[str]) -> dict | None:
         if not LINE.fullmatch(name):
             problems.append(f"{here}: a line's name is letters, digits, '_', '.', ':' or '-' (at most 80)")
             continue
-        if not isinstance(figures, dict) or not all(number(figures.get(k)) for k in ("low", "expected", "high")):
-            problems.append(f"{here}: needs low, expected and high as numbers")
+        if not isinstance(figures, dict) or not all(valid_number(figures.get(k)) for k in ("low", "expected", "high")):
+            problems.append(f"{here}: needs low, expected and high as numbers (at most {MAX_VALUE:,})")
             continue
         low, expected, high = (float(figures[k]) for k in ("low", "expected", "high"))
         if not low <= expected <= high:
@@ -125,8 +132,8 @@ def clean_view(raw, at: int, problems: list[str]) -> dict | None:
             "key_assumption": words(raw.get("key_assumption")),
             "would_change_mind": words(raw.get("would_change_mind")),
             "why": words(raw.get("why") or raw.get("why_it_failed") or raw.get("failure_story")),
-            "cost_usd": float(raw["cost_usd"]) if number(raw.get("cost_usd")) and raw["cost_usd"] >= 0 else None,
-            "seconds": float(raw["seconds"]) if number(raw.get("seconds")) and raw["seconds"] >= 0 else None,
+            "cost_usd": check_cost(raw.get("cost_usd"), where, problems),
+            "seconds": float(raw["seconds"]) if valid_number(raw.get("seconds")) and raw["seconds"] >= 0 else None,
             "notes": notes}
     return view
 
@@ -200,6 +207,21 @@ def subject_project(conn: sqlite3.Connection, subject: str) -> dict | None:
     return db.row(conn, "SELECT * FROM projects WHERE slug = ?", (slug,))
 
 
+def supports_proposal(subject: str) -> bool:
+    """A panel asked before a spend proposal is evidence for the operator's decision. A forecast is a record."""
+    return subject.startswith(("decision:", "spend:"))
+
+
+def refusal(conn: sqlite3.Connection, subject: str, project: dict | None) -> str:
+    """Why the agent may not store a panel on this subject, or ''. The runner asks before it pays for any answer."""
+    try:
+        for found in (subject_project(conn, subject), project):
+            agent.check_agent(conn, found, proposal=supports_proposal(subject))
+    except Refused as refused:
+        return refused.message
+    return ""
+
+
 def store(conn: sqlite3.Connection, body: dict) -> dict:
     """POST /api/panels. 422 naming every problem; the combined figures and the diversity are worked out here."""
     problems = []
@@ -223,14 +245,19 @@ def store(conn: sqlite3.Connection, body: dict) -> dict:
         project = db.row(conn, "SELECT * FROM projects WHERE slug = ?", (str(body["project"]),))
         if not project:
             problems.append(f"project: no project with the slug '{body['project']}'")
+    views = [v for v in views if v]
+    cost, total = body.get("cost_usd"), sum_numbers(v["cost_usd"] for v in views)
+    if total is not None and not valid_number(total):          # whatever total the request gives itself
+        problems.append(f"cost_usd: the views cost more than {MAX_VALUE:,} in all")
+    elif cost is None:
+        cost = round(total, 4) if total is not None else None
+    elif not valid_number(cost):
+        problems.append(f"cost_usd: at most {MAX_VALUE:,}")
     if problems:
         raise Invalid(problems)
-    views = [v for v in views if v]
+    if access.actor.get() == "gaffer" and (why := refusal(conn, subject, project)):
+        raise Refused(403, why)
     project = project or subject_project(conn, subject)
-    cost = body.get("cost_usd")
-    if not number(cost):
-        priced = [v["cost_usd"] for v in views if v["cost_usd"] is not None]
-        cost = round(sum(priced), 4) if priced else None
     item_id = None
     if subject.startswith("spend:") and subject.split(":", 1)[1].isdigit():
         found = db.row(conn, "SELECT id FROM spend_items WHERE id = ?", (int(subject.split(":", 1)[1]),))
@@ -244,8 +271,24 @@ def store(conn: sqlite3.Connection, body: dict) -> dict:
     return panel(conn, panel_id)
 
 
+def check_panel_write(conn: sqlite3.Connection, found: dict, *, proposal: bool = False,
+                      any_scope: bool = False) -> None:
+    subjects = [found["subject"]] + ([f"spend:{found['item_id']}"] if found["item_id"] else [])
+    for project in (db.row(conn, "SELECT * FROM projects WHERE id = ?", (found["project_id"],)),
+                    *(subject_project(conn, subject) for subject in subjects)):
+        agent.check_write(conn, project, proposal=proposal, any_scope=any_scope)
+
+
+def behind_approved_trial(conn: sqlite3.Connection, found: dict) -> bool:
+    """Does a trial the operator approved rest on this panel? Scoring it is then part of that trial's review, and it
+    comes after the review, when the project may have left the agent's scope."""
+    return db.row(conn, "SELECT id FROM spend_items WHERE (panel_id = ? OR id = ?) AND approved_gbp IS NOT NULL",
+                  (found["id"], found["item_id"])) is not None
+
+
 def attach(conn: sqlite3.Connection, panel_id: int, item_id: int) -> None:
     """A spend proposal rests on this panel: it can be found under spend:<item id> from now on."""
+    check_panel_write(conn, row(conn, panel_id), proposal=True)
     update(conn, "panels", panel_id, {"item_id": item_id})
 
 
@@ -403,6 +446,8 @@ def score(conn: sqlite3.Connection, panel_id: int, actuals: dict, evidence: str 
     """POST /api/panels/{id}/score: what happened, per line. Merged with earlier actuals (the newest figure for a
     line wins); every view is scored again. Lines the panel does not have are listed in `unknown_lines`."""
     found = row(conn, panel_id)
+    approved = behind_approved_trial(conn, found)
+    check_panel_write(conn, found, proposal=approved, any_scope=approved)
     combined = loaded(found["combined"], {})
     problems, known, unknown = [], {}, []
     if not isinstance(actuals, dict) or not actuals:
@@ -412,8 +457,8 @@ def score(conn: sqlite3.Connection, panel_id: int, actuals: dict, evidence: str 
             unknown.append(str(name))
         elif value is None:
             continue
-        elif not number(value):
-            problems.append(f"actuals.{name}: must be a number (or null when not known yet)")
+        elif not valid_number(value):
+            problems.append(f"actuals.{name}: must be a number, at most {MAX_VALUE:,} (or null when not known yet)")
         else:
             known[name] = float(value)
     if problems:

@@ -13,6 +13,7 @@ from collectors_support import conn, no_network, serve, setting  # noqa: E402,F4
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 
+from app import config, db  # noqa: E402
 from app.collectors import common, demand as collector  # noqa: E402
 from app.logic import chat, demand  # noqa: E402
 
@@ -209,7 +210,14 @@ def test_the_collector_searches_through_the_network_helper_and_says_what_it_kept
     assert numeric.startswith("created_at_i>")
 
 
-def test_the_model_chain_is_asked_without_tools_and_its_json_is_read(monkeypatch):
+@pytest.fixture
+def model_budget(conn, monkeypatch):
+    monkeypatch.setattr(config, "ACCESS_TOKEN", "operator")
+    monkeypatch.setenv("SP_CHAT_WEEKLY_USD", "1")
+    monkeypatch.setenv("SP_CHAT_MAX_CALL_USD", "0.50")
+
+
+def test_the_model_chain_is_asked_without_tools_and_its_json_is_read(monkeypatch, model_budget):
     # Arrange: one OpenAI-compatible provider that answers in a code fence
     monkeypatch.setenv("SP_CHAT_PROVIDERS", json.dumps([{"name": "fake", "base_url": "https://models.example/v1",
                                                          "model": "m", "key_env": "FAKE_KEY"}]))
@@ -237,7 +245,7 @@ def test_the_model_chain_is_asked_without_tools_and_its_json_is_read(monkeypatch
     assert '"id": "101"' in sent[0]["messages"][1]["content"]
 
 
-def test_a_model_that_fails_hands_over_to_the_next_and_then_to_the_template(monkeypatch):
+def test_a_model_that_fails_hands_over_to_the_next_and_then_to_the_template(monkeypatch, model_budget):
     # Arrange
     monkeypatch.setenv("SP_CHAT_PROVIDERS", json.dumps([{"name": "down", "base_url": "https://a.example/v1", "model": "m"},
                                                         {"name": "chatty", "base_url": "https://b.example/v1",
@@ -305,3 +313,27 @@ def test_an_item_the_model_lists_without_a_keep_flag_is_kept():
 
     # Assert
     assert [(k["id"], k["product_name"], k["mentions_product"]) for k in kept] == [("201", "PailPal", False)]
+
+
+def test_scheduled_demand_uses_templates_until_budgeted_and_shares_the_chat_limit(conn, model_budget, monkeypatch):
+    requests = []
+
+    def answer(request):
+        requests.append(request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"items":[]}'}}]})
+
+    monkeypatch.setattr(chat, "_transport", httpx.MockTransport(answer))
+    monkeypatch.setenv("SP_CHAT_PROVIDERS", json.dumps([{"name": "fake", "model": "m", "base_url": "https://a.example"}]))
+    monkeypatch.delenv("SP_CHAT_WEEKLY_USD")
+
+    disabled = demand.build(conn, fetch_from(ASKS))
+    conn.commit()
+    monkeypatch.setenv("SP_CHAT_WEEKLY_USD", "1")
+    chat.answer(config.DB_PATH, [{"role": "user", "content": "Question"}])
+    allowed = demand.build(conn, fetch_from(ASKS), force=True)
+    conn.commit()
+    exhausted = demand.build(conn, fetch_from(ASKS), force=True)
+
+    assert [item["drafted_by"] for item in (disabled, allowed, exhausted)] == ["template", "fake", "template"]
+    assert len(requests) == 2
+    assert db.row(conn, "SELECT SUM(reserved_microusd) AS held FROM chat_provider_calls")["held"] == 1_000_000

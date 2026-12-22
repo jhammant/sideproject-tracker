@@ -1,5 +1,6 @@
 """Small shared helpers: dates, host / repo / slug normalising, settings and plain-dict SQL writes."""
 import json
+import math
 import re
 import sqlite3
 from datetime import date, timedelta
@@ -10,6 +11,27 @@ HOST_RE = re.compile(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]
 SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 METRIC_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+MAX_VALUE = 1_000_000_000_000
+MEASUREMENT_RANGE_SQL = f"BETWEEN -{MAX_VALUE} AND {MAX_VALUE}"
+# Pulse can combine several checked accounts in one project metric. Manual and legacy rows have one input.
+PROJECT_RANGE_SQL = f"BETWEEN -{MAX_VALUE} * input_count AND {MAX_VALUE} * input_count"
+
+
+def valid_number(value) -> bool:
+    """A finite measurement within the same generous bound as the API, excluding booleans and invalid old rows."""
+    return type(value) in (int, float) and -MAX_VALUE <= value <= MAX_VALUE
+
+
+def sum_numbers(values) -> float | None:
+    """Sum already validated measurements or subtotals. The measurement ceiling does not apply to totals."""
+    found = [value for value in values if value is not None]
+    if not found:
+        return None
+    try:
+        total = math.fsum(found)
+    except (OverflowError, ValueError):
+        return None
+    return total if math.isfinite(total) else None
 
 
 # ---- dates (ISO strings in, ISO strings out) ----

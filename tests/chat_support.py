@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app import config  # noqa: E402
 from app.api import chat as chat_api  # noqa: E402
 from app.logic import chat  # noqa: E402
 from test_api_support import make_app  # noqa: E402
@@ -89,8 +90,18 @@ def models(monkeypatch):
     return start
 
 
+OPERATOR = {"Authorization": "Bearer chat-operator"}
+
+
+def configure_budget(monkeypatch):
+    monkeypatch.setattr(config, "ACCESS_TOKEN", "chat-operator")
+    monkeypatch.setenv("SP_CHAT_WEEKLY_USD", "1")
+    monkeypatch.setenv("SP_CHAT_MAX_CALL_USD", "0.01")
+
+
 @pytest.fixture
-def client(tmp_path):
-    """A client on a seeded app (four projects, a small catalogue, growth content for pailpal) with the chat."""
-    with TestClient(with_chat(make_app(tmp_path))) as test_client:
+def client(tmp_path, monkeypatch):
+    """A seeded app with an operator token and a budget for fake model requests."""
+    configure_budget(monkeypatch)
+    with TestClient(with_chat(make_app(tmp_path)), base_url="http://127.0.0.1:8765", headers=OPERATOR) as test_client:
         yield test_client

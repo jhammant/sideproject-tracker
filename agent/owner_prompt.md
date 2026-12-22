@@ -144,7 +144,8 @@ business case: a panel shown your figures only hands them back, and cannot check
    `--subject spend:<id>` for an item that already exists.
 3. It prints JSON: `panel_id`, per line the `median`, `low` and `high` of the models' expected figures and their
    `spread`, `disagree` (lines where the highest is over 3 times the lowest), `diversity`, the engines `skipped` or
-   `dropped` and why, and `cost_usd`. Exit code 3: too little budget is left for a panel (see step 7).
+   `dropped` and why, and `cost_usd`. Exit code 3: too little budget is left for a panel, or the
+   tracker does not allow one here (see step 7).
 4. Now write the business case from the facts and the calibration, and put `"panel_id": <id>` on the proposal. Where
    your case is above the panel's `high` or below its `low` on a line, correct it or say on that line why you keep it.
 5. **When the models disagree widely, propose a smaller learning trial.** If `disagree` names a line the case turns

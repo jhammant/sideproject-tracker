@@ -187,6 +187,10 @@ python3 /app/panel.py engines        # who a panel would ask now (no model runs)
 - **Cost**: Claude Code's own price for the main account's answers; DeepSeek's balance before and after; Codex and
   Kimi give none and are named (`unpriced`). An owner run's panels are noted in `state/logs/run-<id>-panels.jsonl`
   (`AGENT_RUN_ID` is in every engine's environment) and reconciled individually on the tracker.
+- **Permission first.** Before asking a model about a project, `panel.py` checks
+  `GET /api/panels/eligibility?subject=...&project=...` and stops (exit code 3) unless the tracker says it would store
+  the panel. In `propose` mode that allows the panel that goes with a spend proposal (`decision:` and `spend:`) and
+  refuses a forecast. `off` and out-of-scope projects refuse both.
 - **Stored** with `POST /api/panels`: `subject`, `project`, `question`, `lines` (`name`, `about`), `views` (`engine`,
   `model`, `role`, `lines`, `why_it_failed`, `cost_usd`, `seconds`), `combined`, `diversity`, `skipped`, `dropped`,
   `cost_usd`, `unpriced`, `run_id`, `data_pack`. If the tracker refuses fields it does not know (422 "Extra inputs are
@@ -194,7 +198,7 @@ python3 /app/panel.py engines        # who a panel would ask now (no model runs)
   view's raw answer in `state/logs/panel-*.json`. The CLI prints a JSON summary (`panel_id`, the range, `disagree`,
   `diversity`, `skipped`, `dropped`, `cost_usd`).
 - **Exit codes**: 0 stored; 1 no view answered (nothing stored); 2 bad input; 3 too little is left of the
-  portfolio's or the site's weekly budget; 4 answered but not stored.
+  portfolio's or the site's weekly budget, or the tracker does not allow the panel; 4 answered but not stored.
 - **The pre-mortem's date**: it imagines it is the day after the furthest line is settled: for a forecast, the end of
   its 6-month month; for a spend trial or a decision, 90 days from today (the `revenue_90d_gbp` line).
 
@@ -221,7 +225,9 @@ After the portfolio pass on days 1 to `AGENT_FORECAST_DAYS` (3) of a month (UTC)
 2. **One forecast panel per focus site**: `forecast:<slug>:<YYYY-MM>` with the lines `revenue_next_month_gbp` (the
    month that starts) and `revenue_in_6_months_gbp`, and a data pack of the owner brief's essentials and six finished
    months of revenue and visitors. Focus sites: `AGENT_PANEL_SITES` when set, otherwise the first
-   `AGENT_PANEL_MAX_SITES` (5) owners the site lists. A site whose panel was not stored is tried again at the next
+   `AGENT_PANEL_MAX_SITES` (5) owners the site lists. A site must be in scope
+   and in `auto` mode, including the explicitly configured ones (see "Permission first" above).
+   A site whose panel was not stored is tried again at the next
    pass, until day 3; none is asked twice in a month. Nothing is asked while the weekly budget is spent, and the
    panels share what is left of it (see "Budget" above).
 3. The pass's run gets one more line in its summary and the tracker records each view's cost as it finishes.
@@ -237,7 +243,7 @@ opportunity with fit 0 is kept like any other, and the runner's own ranking give
 part (it can break a tie, never outweigh a whole point of anything else).
 
 1. **Demand test reviews, at every pass.** `GET /api/demand/tests`; each test whose status is `running` and whose
-   last day (`ends_on`) has come gets `POST /api/demand/tests/{id}/review` once per last day. No model, and no figure
+   last day (`ends_on`) has come gets `POST /api/demand/tests/{id}/review` once per set of test terms. No model, and no figure
    is made up: the visits and sign-ups (and pre-orders and what was spent, when given) are the tracker's, under the
    test's `measured` (or `results`, or on the test itself). The tracker measures them from the page's host (its
    visitors, and the `signup` and `paid` events the page sends); a figure it could not measure is `null`, and then no
@@ -250,7 +256,11 @@ part (it can break a tie, never outweigh a whole point of anything else).
    visitors (`build` at or over the bar, `kill` under it); fewer visitors is `extend`, but after two extensions (the
    tracker's limit) the bar decides, `build` or `kill`. Body, exactly the tracker's: `visits`, `signups`, `preorders`
    (null without a price), `cost_gbp` (null: the tracker takes the trial's actual), `verdict`, `why`, `run_id`,
-   `author: "agent"`.
+   `author: "agent"`. On the default `propose` project, the runner records a `202` response as awaiting
+   approval and includes the action ID in its report. The test stays open until the operator approves the
+   verdict on the Gaffer page or files a review directly. The runner checks `review_request` on each pass.
+   It skips pending and rejected proposals. When the operator changes the test, the runner can reconsider
+   it on the next pass even if the end date did not change.
 2. **Panels paid for earlier, at every pass.** A panel that was paid for but not stored on the tracker, or stored but
    not attached, is in `state/schedule.json` (`radar.pending`): its kept copy (`state/panels/`) is stored with
    `POST /api/panels` and attached, and no model is asked again. One that cannot be finished in 28 days is let go.

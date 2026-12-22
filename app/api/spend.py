@@ -194,6 +194,20 @@ def item_or_404(conn, item_id: int) -> dict:
     return found
 
 
+def item_to_manage(conn, item_id: int, run_id: int | None, background: BackgroundTasks, *,
+                   stopping: bool = False) -> dict:
+    """The item, once the caller may record on it, stop it or review it. In a project in 'propose' mode the owner's
+    approval of a trial covers running it, so Gaffer may; an item they have not approved it may only stop, which
+    withdraws it. A project that is off refuses both, and so does one out of scope (an approved trial keeps its project
+    in scope until it is reviewed: logic/agent.py, `in_scope`)."""
+    item_or_404(conn, item_id)
+    settled(conn, background)                      # an approval given since the last look counts, for the scope too
+    found = spend.item(conn, item_id)
+    agent.check_write_id(conn, found["project_id"], proposal=stopping or found["approved_gbp"] is not None)
+    check_run(conn, run_id)
+    return found
+
+
 def waiting(change: dict, action: dict, spend_now: dict) -> dict:
     return {"waiting_for_owner": True, "change": change, "action": shown(action),
             "note": f"Nothing changes until {config.OWNER_REF} approves action {action['id']} (the Approve button in the console; "
@@ -351,10 +365,8 @@ def propose(slug: str, body: Proposal, background: BackgroundTasks, conn=Conn):
 @router.post("/spend/{item_id}/actual")
 def record_actual(item_id: int, body: Actual, background: BackgroundTasks, conn=Conn):
     """The total spent on the item so far. More than the owner approved freezes the project."""
-    item_or_404(conn, item_id)
-    check_run(conn, body.run_id)
-    settled(conn, background)
-    for text in spend.record_actual(conn, spend.item(conn, item_id), body.actual_gbp, body.evidence,
+    found = item_to_manage(conn, item_id, body.run_id, background)
+    for text in spend.record_actual(conn, found, body.actual_gbp, body.evidence,
                                     author=body.author, run_id=body.run_id):
         background.add_task(notify.post, text)
     return answer(conn, item_id)
@@ -363,20 +375,16 @@ def record_actual(item_id: int, body: Actual, background: BackgroundTasks, conn=
 @router.post("/spend/{item_id}/log", status_code=201)
 def log_entry(item_id: int, body: LogEntry, background: BackgroundTasks, conn=Conn):
     """A management change within what the owner approved (409 beyond it), or a daily reading."""
-    item_or_404(conn, item_id)
-    check_run(conn, body.run_id)
-    settled(conn, background)
-    entry, task = spend_trials.log_entry(conn, spend.item(conn, item_id), body.model_dump())
+    found = item_to_manage(conn, item_id, body.run_id, background)
+    entry, task = spend_trials.log_entry(conn, found, body.model_dump())
     return answer(conn, item_id, entry=entry, task_for_owner=task)
 
 
 @router.post("/spend/{item_id}/review", status_code=201)
 def review(item_id: int, body: Review, background: BackgroundTasks, conn=Conn):
     """Close a trial that ran (on its last day, or once stopped) with its review."""
-    item_or_404(conn, item_id)
-    check_run(conn, body.run_id)
-    settled(conn, background)
-    _, experiment, text = spend_trials.review(conn, spend.item(conn, item_id), body.model_dump())
+    found = item_to_manage(conn, item_id, body.run_id, background)
+    _, experiment, text = spend_trials.review(conn, found, body.model_dump())
     background.add_task(notify.post, text)
     return answer(conn, item_id, experiment=experiment)
 
@@ -393,10 +401,9 @@ def pause(item_id: int, background: BackgroundTasks, body: Note | None = None, c
 
 @router.post("/spend/{item_id}/stop")
 def stop(item_id: int, background: BackgroundTasks, body: Note | None = None, conn=Conn):
-    """Anyone, any time. Stopped is final: a new start is a new proposal."""
-    item_or_404(conn, item_id)
-    settled(conn, background)
-    spend.stop(conn, spend.item(conn, item_id), body.note if body else "", body.author if body else access.domain_author("agent"),
+    """Stopped is final. A new start is a new proposal."""
+    found = item_to_manage(conn, item_id, body.run_id if body else None, background, stopping=True)
+    spend.stop(conn, found, body.note if body else "", body.author if body else access.domain_author("agent"),
                body.run_id if body else None)
     return answer(conn, item_id)
 

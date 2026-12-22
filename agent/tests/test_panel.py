@@ -105,6 +105,7 @@ class PanelRoutes:
         self.unknown: set[str] = set()            # top-level fields POST /api/panels refuses (422, extra)
         self.refuse: set[str] = set()             # subjects POST /api/panels answers 503 for
         self.refuse_score: set[int] = set()       # panel ids POST /api/panels/{id}/score answers 503 for
+        self.permissions = {}
         self.missing = False                      # an older tracker: 404 on /api/panels
         original = site.answer
         site.answer = lambda method, path, body: self.answer(method, path, body, original)
@@ -121,6 +122,9 @@ class PanelRoutes:
         self.site.requests.append((method, path, body))
         if self.missing:
             return 404, {"detail": "Not Found"}
+        if route == "/api/panels/eligibility" and method == "GET":
+            slug = urllib.parse.parse_qs(query)["project"][0]
+            return self.permissions.get(slug, (200, {"allowed": True}))
         if route == "/api/panels" and method == "POST":
             extra = sorted(self.unknown & set(body))
             if extra:
@@ -577,14 +581,25 @@ class APanel(PanelCase):
         self.assertNotIn("data_pack", self.routes.panels[0])
         self.assertIn("the tracker does not keep data_pack, unpriced; stored without them", " ".join(self.log))
 
-    def test_a_tracker_without_panels_keeps_the_panel_here_and_exits_4(self):
-        self.routes.missing = True
+    def test_a_tracker_that_cannot_confirm_permission_is_not_paid_for(self):
+        for answer in ((404, {"detail": "Not Found"}), (503, {}), (200, {}), (200, {"allowed": False, "why": "it is off"})):
+            with self.subTest(answer):
+                self.routes.permissions, asker = {"beta": answer}, FakeAsker()
+
+                result = self.ask(asker=asker)
+
+                self.assertEqual((asker.calls, result.stored, result.exit_code), ([], False, 3))
+                self.assertIn("permission for decision:beta", result.why_not_stored)
+        self.assertIn("it is off", result.why_not_stored)
+
+    def test_a_panel_the_tracker_fails_to_store_is_kept_here_and_exits_4(self):
+        self.routes.refuse = {"decision:beta"}
 
         result = self.ask()
 
         self.assertFalse(result.stored)
         self.assertEqual(result.exit_code, 4)
-        self.assertIn("HTTP 404", result.why_not_stored)
+        self.assertIn("HTTP 503", result.why_not_stored)
         kept = json.loads(next((self.state / "panels").glob("*.json")).read_text())
         self.assertEqual(kept["subject"], "decision:beta")
         self.assertFalse(kept["stored"])
@@ -979,6 +994,16 @@ class MonthlyForecasts(PanelCase):
     def subjects(self) -> list[str]:
         return [body["subject"] for body in self.routes.posted()]
 
+    def test_explicit_sites_need_confirmed_permission_before_asking_any_engine(self):
+        self.routes.permissions = {"alpha": (200, {"allowed": False}), "beta": (503, {}), "gamma": (200, {})}
+        ledger = run.Ledger(self.state / "schedule.json")
+
+        with mock.patch.object(panel, "SITES", "alpha,beta,gamma"):
+            report = panel.monthly(datetime(2026, 12, 1, tzinfo=timezone.utc), ledger, 101)
+
+        self.assertEqual(len(report["failed"]), 3)
+        self.assertEqual((self.asker.calls, self.subjects(), ledger.forecasts), ([], [], {}))
+
     def test_the_day_1_pass_forecasts_each_focus_site_and_adds_them_to_the_run(self):
         # Act
         code = self.tick("2026-12-01T06:30:00")
@@ -1297,6 +1322,7 @@ class Gaffer(RunnerCase):
     def test_the_engine_is_told_its_run_and_its_panels_are_added_to_the_runs_cost(self):
         # Arrange: the owner's engine asks a panel during its run, which notes its cost on the run
         self.portfolio_done_today()
+        PanelRoutes(self.site)
         handed = []
 
         def engine_that_asks_a_panel(engine, command, env, stem, timeout):

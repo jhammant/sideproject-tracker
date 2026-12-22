@@ -11,12 +11,14 @@ project that was already measured when the earlier week began. Anything else giv
 rather than a surge or a crash that is really a gap in the data.
 """
 import json
+import math
 import re
 import sqlite3
 
 from .. import db
 from . import attention, catalogue, health
-from .util import days_between, get_setting, pct_change, repo_key, shift, span, tidy
+from .util import (MEASUREMENT_RANGE_SQL, PROJECT_RANGE_SQL, days_between, get_setting, pct_change,
+                   repo_key, shift, span, sum_numbers, tidy, valid_number)
 
 HOST_SUMMED = ("visitors", "views", "errors", "callers", "calls")
 HOST_AVERAGED = ("uptime_pct", "response_ms")
@@ -110,10 +112,12 @@ def traffic_by_project(conn: sqlite3.Connection, start: str, end: str) -> dict:
         FROM host_metrics hm
         JOIN project_hosts ph ON ph.host = hm.host {ONE_SOURCE_SQL}
         WHERE hm.metric IN ('visitors', 'views') AND hm.day BETWEEN :start AND :end AND {ONE_SOURCE_WHERE}
+          AND hm.value {MEASUREMENT_RANGE_SQL}
         GROUP BY ph.project_id, hm.metric, hm.day""", {"start": start, "end": end, "recent": start})
     out: dict = {}
     for r in found:
-        out.setdefault(r["project_id"], {}).setdefault(r["metric"], {})[r["day"]] = r["value"]
+        if math.isfinite(r["value"]):
+            out.setdefault(r["project_id"], {}).setdefault(r["metric"], {})[r["day"]] = r["value"]
     return out
 
 
@@ -171,18 +175,19 @@ def compare_weeks(visitors: dict, week: list[str], previous_week: list[str], sou
 
 
 def project_metric_sums(conn: sqlite3.Connection, metric: str, start: str, end: str) -> dict:
-    found = db.rows(conn, """
+    found = db.rows(conn, f"""
         SELECT project_id, SUM(value) AS value FROM project_metrics
-        WHERE metric = ? AND day BETWEEN ? AND ? GROUP BY project_id""", (metric, start, end))
-    return {r["project_id"]: r["value"] for r in found}
+        WHERE metric = ? AND day BETWEEN ? AND ? AND value {PROJECT_RANGE_SQL}
+        GROUP BY project_id""", (metric, start, end))
+    return {r["project_id"]: r["value"] for r in found if math.isfinite(r["value"])}
 
 
 def latest_project_metrics(conn: sqlite3.Connection, on_or_before: str = "9999-12-31") -> dict:
     """project id -> metric -> {"value", "day"} for the newest point of each metric."""
-    found = db.rows(conn, """
+    found = db.rows(conn, f"""
         SELECT pm.project_id, pm.metric, pm.value, pm.day
         FROM project_metrics pm
-        JOIN (SELECT project_id, metric, MAX(day) AS day FROM project_metrics WHERE day <= ?
+        JOIN (SELECT project_id, metric, MAX(day) AS day FROM project_metrics WHERE day <= ? AND value {PROJECT_RANGE_SQL}
               GROUP BY project_id, metric) newest
           ON newest.project_id = pm.project_id AND newest.metric = pm.metric AND newest.day = pm.day""",
                     (on_or_before,))
@@ -234,6 +239,8 @@ def all_costs(conn: sqlite3.Connection) -> list[dict]:
         SELECT c.*, p.slug AS project, p.name AS project_name
         FROM costs c LEFT JOIN projects p ON p.id = c.project_id ORDER BY c.item COLLATE NOCASE, c.id""")
     for cost in found:
+        if not valid_number(cost["amount_gbp"]) or cost["amount_gbp"] < 0:
+            cost["amount_gbp"] = None
         cost["monthly_gbp"] = monthly_gbp(cost)
     return found
 
@@ -298,7 +305,8 @@ def push_lookup(conn: sqlite3.Connection, today: str):
 def window_sum(days_to_value: dict, days: list[str]) -> float | None:
     """The sum over the days that have a number; None when none of them has."""
     values = [days_to_value[d] for d in days if d in days_to_value]
-    return tidy(sum(values)) if values else None
+    total = sum_numbers(values)
+    return tidy(total) if total is not None else None
 
 
 def metric_key(name: str) -> str:
@@ -438,8 +446,14 @@ def attention_list(portfolio: dict) -> list[dict]:
 
 def sum_known(values) -> float | None:
     """The sum of the values that are known, to the penny; None when none of them is."""
-    known = [v for v in values if v is not None]
-    return round(sum(known), 2) if known else None
+    total = sum_numbers(v for v in values if v is not None)
+    return round(total, 2) if total is not None else None
+
+
+def revenue_sum(portfolio: dict, projects: list[dict], window: str) -> float | None:
+    """What these projects took in `window` ("revenue_7d" or "revenue_30d"), from the unrounded amounts, so that
+    fractions of a penny are neither lost nor inflated. None when none of them has ever had a figure."""
+    return sum_known(portfolio[window].get(p["id"]) or 0.0 for p in projects if p[window] is not None)
 
 
 def compared(projects: list[dict]) -> dict:
@@ -472,7 +486,7 @@ def totals(conn: sqlite3.Connection, portfolio: dict) -> dict:
         "visitors_change_pct": pct_change(like_for_like["week"], like_for_like["previous_week"]),
         "visitors_compared": like_for_like,
         "views_7d": sum(p["views_7d"] or 0 for p in active),
-        "revenue_30d": sum_known(p["revenue_30d"] for p in everything),
+        "revenue_30d": revenue_sum(portfolio, everything, "revenue_30d"),
         "revenue_not_connected": revenue_not_connected(conn),
         "monthly_cost": round(sum(c["monthly_gbp"] for c in priced), 2) if priced else None,
         "costs_without_amount": len(portfolio["costs"]) - len(priced),
@@ -549,9 +563,10 @@ def metric_series(conn: sqlite3.Connection, project_id: int, days: int, today: s
           AND (hm.metric NOT IN ('visitors', 'views', 'errors', 'callers', 'calls') OR hm.day <= :as_of)
         ORDER BY hm.day""", {"project": project_id, "start": dates[0], "end": dates[-1], "as_of": as_of,
                              "recent": shift(as_of, -(SERIES_DAYS - 1))})
-    own_rows = db.rows(conn, """
+    own_rows = db.rows(conn, f"""
         SELECT day, metric, value, source FROM project_metrics
-        WHERE project_id = ? AND day BETWEEN ? AND ? ORDER BY day""", (project_id, dates[0], dates[-1]))
+        WHERE project_id = ? AND day BETWEEN ? AND ? AND value {PROJECT_RANGE_SQL} ORDER BY day""",
+                       (project_id, dates[0], dates[-1]))
 
     def blank() -> list:
         return [None] * len(dates)
@@ -561,6 +576,8 @@ def metric_series(conn: sqlite3.Connection, project_id: int, days: int, today: s
     by_host: dict = {}
     sources: dict = {}
     for r in host_rows:
+        if not valid_number(r["value"]):
+            continue
         at = index[r["day"]]
         by_host.setdefault(r["host"], {}).setdefault(r["metric"], blank())[at] = r["value"]
         total = series.setdefault(r["metric"], blank())

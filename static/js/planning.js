@@ -321,7 +321,8 @@ export function actionLog(actions, opts) {
         h('div', { class: 'row-actions' },
           canDecide ? button('Approve', () => decide(a, 'approve', null, onChange), { small: true, kind: 'primary', ariaLabel: `Approve "${a.title}"` }) : null,
           canDecide || a.status === 'approved' ? button('Reject', () => decide(a, 'reject', null, onChange), { small: true, ariaLabel: `Reject "${a.title}"` }) : null,
-          button('Edit', async () => { if (await actionDialog({ row: a, lock })) onChange(); }, { small: true, ariaLabel: `Edit "${a.title}"` }))),
+          ['demand_review', 'demand_start'].includes(a.kind) ? null :
+            button('Edit', async () => { if (await actionDialog({ row: a, lock })) onChange(); }, { small: true, ariaLabel: `Edit "${a.title}"` }))),
       a.detail || a.result ? h('details', { class: 'card-detail' }, h('summary', a.result ? 'What and why, and what happened' : 'What and why'),
         a.detail ? md(a.detail) : null,
         a.result ? [h('p', { class: 'mini-label' }, 'Result'), md(a.result)] : null) : null);

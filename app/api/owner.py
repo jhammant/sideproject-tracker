@@ -8,7 +8,7 @@ from pydantic import Field
 from .. import db
 from ..logic import agent, experiments, limits, notify, owner, planning
 from . import schemas
-from .common import Conn, project_or_404, row_or_404, sent
+from .common import Conn, authorize_project_id, project_or_404, row_or_404, sent
 
 router = APIRouter(prefix="/api")
 
@@ -40,12 +40,12 @@ class ExperimentStart(schemas.Body):
     min_count: Annotated[int, Field(ge=1, le=1_000_000_000)] | None = None
     read_on: schemas.Day | None = None
     pages: list[schemas.Line] | None = Field(default=None, max_length=200)
-    baseline: float | None = None
+    baseline: schemas.Number | None = None
 
 
 class ExperimentRead(schemas.Body):
     verdict: Literal["win", "loss", "inconclusive"]
-    result: float | None = None
+    result: schemas.Number | None = None
     learnings: schemas.Markdown = ""
     stopped_for_harm: bool = False
 
@@ -113,7 +113,7 @@ def change_owner(slug: str, body: OwnerPatch, response: Response, background: Ba
 def owner_outcome(slug: str, body: OwnerOutcome, background: BackgroundTasks, conn=Conn):
     """What one of the owner's changes did: `merged` (a pull request on the project's repository; the third in a
     row with no harm asks the owner to confirm level 2) or `harm` (back to level 1)."""
-    result = owner.record_outcome(conn, project_or_404(conn, slug), body.kind, body.ref, body.detail)
+    result = owner.record_outcome(conn, project_or_404(conn, slug, write=True), body.kind, body.ref, body.detail)
     tell_owner(conn, background, [result["level_request"]])
     return result
 
@@ -125,6 +125,7 @@ def start_experiment(experiment_id: int, body: ExperimentStart | None = None, co
     """Start an idea: 409 when the project already has an experiment running; 422 until it has a metric, a
     minimum count and a read-on date after today (send them here or set them first)."""
     found = row_or_404(conn, "experiments", experiment_id, "experiment")
+    authorize_project_id(conn, found["project_id"])
     experiments.start(conn, found, sent(body) if body else {}, db.today())
     return planning.one(conn, "experiments", experiment_id)
 
@@ -133,5 +134,6 @@ def start_experiment(experiment_id: int, body: ExperimentStart | None = None, co
 def read_experiment(experiment_id: int, body: ExperimentRead, conn=Conn):
     """Close a running experiment with its verdict: refused before read_on unless it was stopped for harm."""
     found = row_or_404(conn, "experiments", experiment_id, "experiment")
+    authorize_project_id(conn, found["project_id"])
     experiments.read(conn, found, body.model_dump(), db.today())
     return planning.one(conn, "experiments", experiment_id)

@@ -23,7 +23,7 @@ The test's life
   figures when it leaves them out), what was spent, and the verdict. build needs the bar met, and from the sign-up
   rate also MIN_VISITS visitors (until the test has been extended MAX_EXTENDS times, or the owner reviews it); kill is
   final unless the owner reopens the opportunity; extend runs the test for another `days` (at most twice). The review is
-  written into the test, the opportunity and the idea project.
+  written into the test, the opportunity and the idea project after operator approval in propose mode.
 - The bar, the price and the length are the owner's to change (from the console's own page).
 
 Radar part 2 (24 Nov 2026): the page task carries the brief's validation spec (headline, subhead, bullets, call to
@@ -37,7 +37,7 @@ from datetime import date, timedelta
 
 from .. import config, db
 from . import funnel, planning, portfolio, projects as project_logic, sessions, spend
-from .agent import Refused
+from .agent import Refused, check_scope
 from .radar import decide, loaded, scrub
 from .util import clean_host, insert, shift, span, update
 
@@ -50,6 +50,9 @@ MIN_VISITS = 100              # a sign-up rate from fewer visitors is not a pass
 LATEST_START_DAYS = 30        # how far ahead the page's first day may be set
 CATEGORY = "Demand tests"
 VERDICTS = ("build", "kill", "extend")
+REVIEW_KIND = "demand_review"
+START_KIND = "demand_start"
+APPROVAL_KINDS = (START_KIND, REVIEW_KIND)
 OWNER_FIELDS = ("bar_signup_pct", "bar_preorders", "price_gbp", "days")
 SIGNUP_EVENT = "signup"
 PREORDER_EVENT = "paid"
@@ -172,6 +175,8 @@ def test_out(conn: sqlite3.Connection, test: dict, today: str | None = None) -> 
                       "done_at": task["done_at"],
                       "open_in_claude": sessions.for_task(task, project["local_path"] if project else None, live)}
     reviews = loaded(test["reviews"], [])
+    review_request = db.row(conn, """SELECT r.action_id, a.status FROM demand_review_requests r
+                                     JOIN actions a ON a.id=r.action_id WHERE r.test_id=?""", (test["id"],))
     build_tasks = []
     if test.get("planned_at") and project:
         live_map = sessions.live_map(conn)
@@ -191,7 +196,7 @@ def test_out(conn: sqlite3.Connection, test: dict, today: str | None = None) -> 
         "started_on": test["started_on"], "ends_on": test["ends_on"], "days_left": days_left,
         "review_due": test["status"] == "running" and bool(test["ends_on"]) and today >= test["ends_on"],
         "measured": measured(conn, test, today), "min_visits": MIN_VISITS,
-        "reviews": reviews, "review": reviews[-1] if reviews else None,
+        "reviews": reviews, "review": reviews[-1] if reviews else None, "review_request": review_request,
         "project": {k: project[k] for k in ("slug", "name", "status")} if project else None, "task": shown_task,
         "trial": trial_of(conn, test), "trial_gbp": TRIAL_GBP, "author": test["author"],
         "created_at": test["created_at"], "updated_at": test["updated_at"],
@@ -260,8 +265,9 @@ def page_brief(opportunity: dict, test: dict, test_id: int, brief: dict | None =
         f"waiting-list form send `hl.track('{SIGNUP_EVENT}')` when someone joins (a paid pre-order sends "
         f"`hl.track('{PREORDER_EVENT}')`). The tracker counts sign-ups only from the first day the page ever sent one, "
         "so join once yourself to check it arrives, and start the test the next day so that sign-up is not counted.",
-        f"**When it is live:** `PATCH /api/demand/tests/{test_id}` with `page_url` (its host is attached to this idea "
-        f"project) and `started_on` (today or later), which starts the {test['days']} days. Gaffer then proposes a "
+        f"**When it is live:** `PATCH /api/demand/tests/{test_id}` with `page_url` and `started_on` (today or later). "
+        f"If the response is 202, ask the operator to approve the start on the Gaffer page. Approval attaches "
+        f"the host and starts the {test['days']} days. Gaffer then proposes a "
         f"£{TRIAL_GBP} trial through the spend path (it waits for {config.OWNER_REF}'s approval) and reviews the test on day "
         f"{test['days']} from the figures the tracker measured.",
     ]
@@ -313,7 +319,7 @@ def notify_link(opportunity_id: int) -> str:
     return f"{notify.SITE_URL}/#/demand/{opportunity_id}"
 
 
-def page_host(conn: sqlite3.Connection, test: dict, url: str) -> str:
+def page_host(conn: sqlite3.Connection, test: dict, url: str, *, attach: bool) -> str:
     """The page's host, attached to the test's idea project so the posthog and funnel collectors count its visitors
     and events under it. Refused when it cannot be counted: not a public host, or another project's (its visits
     could not be told apart from that site's)."""
@@ -329,13 +335,48 @@ def page_host(conn: sqlite3.Connection, test: dict, url: str) -> str:
         raise Refused(409, f"page_url: {host} belongs to the project '{owner['slug']}', so the page's visits and "
                            "sign-ups could not be told apart from that site's; put the page on a host of its own "
                            "(a new subdomain)")
-    if not owner:
+    if attach and not owner:
         project_logic.add_host(conn, test["project_id"], host)
     return host
 
 
+def check_start(test: dict, page: str, started_on: str, today: str, from_console: bool) -> None:
+    if test["status"] != "building":
+        raise Refused(409, "started_on: the test has already started")
+    if not page:
+        raise Refused(422, "page_url: the page has to be live before the test starts")
+    latest = shift(today, LATEST_START_DAYS)
+    if not from_console and not today <= started_on <= latest:
+        raise Refused(422, f"started_on: from today ({today}) to {latest}; only {config.OWNER_REF} sets an earlier day, from "
+                           "the console")
+
+
+def propose_start(conn: sqlite3.Connection, test: dict, project: dict, values: dict) -> tuple[dict, bool]:
+    """Validate a launch without attaching its host or starting the clock before approval. Returns the answer and
+    whether this made a new proposal (False for a retry)."""
+    check_scope(conn, project, "agent")
+    if set(values) != {"page_url", "started_on"}:
+        raise Refused(403, "propose a start with just page_url and started_on together")
+    page, day = values["page_url"], values["started_on"]
+    check_start(test, page, day, db.today(), False)
+    if not page.isprintable() or "`" in page or any(c.isspace() for c in page):
+        raise Refused(422, "page_url: encode spaces and special characters in the URL")
+    host = page_host(conn, test, page, attach=False)
+    pending = db.row(conn, "SELECT * FROM demand_start_requests WHERE test_id=?", (test["id"],))
+    if pending:
+        if pending["page_url"] != page or pending["started_on"] != day:
+            raise Refused(409, "a different start already awaits approval for this test")
+        return {"action_id": pending["action_id"]}, False
+    action_id = insert(conn, "actions", {
+        "project_id": project["id"], "title": f"Start validation test #{test['id']} on {day} for {host}",
+        "detail": f"Attach {host} to this project and count visits for {test['days']} days.\n\nPage URL `{page}`",
+        "kind": START_KIND, "author": "agent", "risk": "approval", "status": "proposed", "created_at": db.now()})
+    insert(conn, "demand_start_requests", {"action_id": action_id, "test_id": test["id"], **values})
+    return {"action_id": action_id}, True
+
+
 def change(conn: sqlite3.Connection, test: dict, values: dict, from_console: bool, today: str | None = None) -> dict:
-    """The page going live (page_url and started_on: anyone, the session that built it), or the owner's own changes (the
+    """The page going live (after approval in propose mode), or the owner's own changes (the
     bar, the price, the length: only from the console's own page). The page's host is attached to the idea project.
     started_on is today or later (at most LATEST_START_DAYS ahead) unless the owner sets it from the console: a test is
     never started and reviewed on the same day by backdating it."""
@@ -351,19 +392,12 @@ def change(conn: sqlite3.Connection, test: dict, values: dict, from_console: boo
         if key in values:
             out[key] = scrub(values[key], 1000) if key == "hypothesis" else values[key]
     if "started_on" in values:
-        if test["status"] != "building":
-            raise Refused(409, "started_on: the test has already started")
         page = values.get("page_url") or test["page_url"]
-        if not page:
-            raise Refused(422, "page_url: the page has to be live before the test starts")
-        latest = shift(today, LATEST_START_DAYS)
-        if not from_console and not today <= values["started_on"] <= latest:
-            raise Refused(422, f"started_on: from today ({today}) to {latest}; only {config.OWNER_REF} sets an earlier day, from "
-                               "the console")
+        check_start(test, page, values["started_on"], today, from_console)
         out["started_on"] = values["started_on"]
         out["status"] = "running"
     if out.get("page_url"):
-        page_host(conn, test, out["page_url"])
+        page_host(conn, test, out["page_url"], attach=True)
         project = db.row(conn, "SELECT id, url FROM projects WHERE id = ?", (test["project_id"],))
         if project and not project["url"]:
             update(conn, "projects", project["id"], {"url": out["page_url"], "updated_at": db.now()})
@@ -372,18 +406,19 @@ def change(conn: sqlite3.Connection, test: dict, values: dict, from_console: boo
     if started and ("days" in out or "started_on" in out):
         extends = sum(1 for r in loaded(test["reviews"], []) if r.get("verdict") == "extend")
         out["ends_on"] = (date.fromisoformat(started) + timedelta(days=days * (1 + extends))).isoformat()
+    if any(test[k] != v for k, v in out.items()):
+        supersede_requests(conn, test["id"])
     out["updated_at"] = db.now()
     update(conn, "demand_tests", test["id"], out)
     return test_out(conn, row(conn, test["id"]))
 
 
-def review(conn: sqlite3.Connection, test: dict, body: dict, today: str | None = None) -> dict:
-    """Day 7: the figures, the verdict and why, written into the test, its opportunity and its idea project. A figure
+def prepare_review(conn: sqlite3.Connection, test: dict, body: dict, today: str) -> dict:
+    """Day 7: validate the figures and verdict before proposing or filing them. A figure
     left out is the tracker's measured one (422 when that was not measured either). `build` needs the bar met; met by
     the sign-up rate alone it also needs MIN_VISITS visitors, until the test has been extended MAX_EXTENDS times or
     the owner reviews it from the console (`author` 'owner' is only ever the console's: the API turns anyone else's into
     'api')."""
-    today = today or db.today()
     if test["status"] != "running":
         raise Refused(409, f"the test is {test['status']}: only a running test is reviewed"
                       + (" (set page_url and started_on when the page is live)" if test["status"] == "building"
@@ -436,7 +471,86 @@ def review(conn: sqlite3.Connection, test: dict, body: dict, today: str | None =
              "measured": {k: counted.get(k) for k in ("from", "to", "visits", "signups", "preorders")}
              if counted else None,
              "author": author, "run_id": body.get("run_id")}
-    reviews = loaded(test["reviews"], []) + [filed]
+    return filed
+
+
+def propose_review(conn: sqlite3.Connection, test: dict, project: dict, body: dict) -> tuple[dict, bool]:
+    """Keep the validated figures separate from the approval text. A retry cannot replace a pending verdict. Returns
+    the answer and whether this made a new proposal."""
+    check_scope(conn, project, "agent")
+    filed = prepare_review(conn, test, body, db.today())
+    # A new explicit submission may replace a rejected verdict. The runner waits for changed terms.
+    conn.execute("""DELETE FROM demand_review_requests WHERE test_id=? AND action_id IN
+                    (SELECT id FROM actions WHERE status='rejected')""", (test["id"],))
+    pending = db.row(conn, "SELECT * FROM demand_review_requests WHERE test_id = ?", (test["id"],))
+    if pending:
+        previous = json.loads(pending["review"])
+        if any(previous[k] != filed[k] for k in ("verdict", "visits", "signups", "preorders", "cost_gbp", "why")):
+            raise Refused(409, "a different review already awaits approval for this test")
+        return {"action_id": pending["action_id"], "verdict": filed["verdict"]}, False
+    title = f"Record {filed['verdict']} for validation test #{test['id']} ending {test['ends_on']}"
+    detail = (f"{filed['signups']} of {filed['visits']} visitors joined ({filed['figures']}). "
+              + (f"{filed['preorders']} pre-orders. " if filed["preorders"] is not None else "")
+              + f"£{filed['cost_gbp']:,.2f} spent. The bar is {bar_text(test)}.\n\n{filed['why']}")
+    action_id = insert(conn, "actions", {"project_id": project["id"], "run_id": filed["run_id"],
+                       "title": title, "detail": detail, "kind": REVIEW_KIND, "author": "agent",
+                       "risk": "approval", "status": "proposed", "created_at": db.now()})
+    insert(conn, "demand_review_requests", {"action_id": action_id, "test_id": test["id"], "review": json.dumps(filed)})
+    return {"action_id": action_id, "verdict": filed["verdict"]}, True
+
+
+def supersede_requests(conn: sqlite3.Connection, test_id: int) -> None:
+    """Changing the test or reviewing it directly cancels a pending decision on the old terms."""
+    for table in ("demand_start_requests", "demand_review_requests"):
+        conn.execute(f"""UPDATE actions SET status='failed', done_at=?, result='Superseded by a change to the test'
+                         WHERE status='proposed' AND id IN (SELECT action_id FROM {table} WHERE test_id=?)""",
+                     (db.now(), test_id))
+        conn.execute(f"DELETE FROM {table} WHERE test_id=?", (test_id,))
+
+
+def after_decision(conn: sqlite3.Connection, action: dict) -> None:
+    starting = action["kind"] == START_KIND
+    table = "demand_start_requests" if starting else "demand_review_requests"
+    pending = db.row(conn, f"SELECT * FROM {table} WHERE action_id=?", (action["id"],))
+    if not pending:
+        raise Refused(409, "this proposal is no longer pending")
+    if action["status"] == "rejected":
+        if starting:
+            conn.execute("DELETE FROM demand_start_requests WHERE action_id=?", (action["id"],))
+        return
+    test = row(conn, pending["test_id"])
+    if action["approver"] != "owner" or action["project_agent_mode"] == "off":
+        raise Refused(403, "only the operator may approve a proposal on an enabled project")
+    expected_status = "building" if starting else "running"
+    if not test["project_id"] or test["project_id"] != action["project_id"] or test["status"] != expected_status:
+        raise Refused(409, "this test has changed")
+    project = db.row(conn, "SELECT * FROM projects WHERE id=?", (test["project_id"],))
+    check_scope(conn, project, "agent")
+    conn.execute(f"DELETE FROM {table} WHERE action_id=?", (action["id"],))
+    if starting:
+        # Recheck the host and date. An approval cannot turn yesterday's proposal into a backdated start.
+        change(conn, test, {k: pending[k] for k in ("page_url", "started_on")}, from_console=False)
+    else:
+        # The approval covers the proposed figures, including any that were still unmeasured.
+        file_review(conn, test, json.loads(pending["review"]))
+    update(conn, "actions", action["id"], {"status": "done", "done_at": db.now()})
+
+
+def review(conn: sqlite3.Connection, test: dict, body: dict, today: str | None = None) -> dict:
+    """A direct review takes precedence over a pending proposal."""
+    today = today or db.today()
+    filed = prepare_review(conn, test, body, today)
+    supersede_requests(conn, test["id"])
+    return file_review(conn, test, filed, today)
+
+
+def file_review(conn: sqlite3.Connection, test: dict, filed: dict, today: str | None = None) -> dict:
+    """Write a validated review into the test, the opportunity and the project notes."""
+    verdict, visits, signups = filed["verdict"], filed["visits"], filed["signups"]
+    preorders, rate = filed["preorders"], filed["signup_pct"]
+    previous = loaded(test["reviews"], [])
+    extends = sum(1 for r in previous if r.get("verdict") == "extend")
+    reviews = previous + [filed]
     values = {"reviews": json.dumps(reviews), "updated_at": db.now()}
     if verdict == "extend":
         values["ends_on"] = (date.fromisoformat(test["ends_on"]) + timedelta(days=test["days"])).isoformat()

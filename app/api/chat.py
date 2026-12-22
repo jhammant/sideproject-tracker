@@ -1,7 +1,7 @@
 """Chat: ask about the portfolio in plain English. Answers come from a chain of model providers and are grounded
 in the site's own data by read-only look-ups; conversations are kept server-side so a reload finds them again.
 
-The chat cannot write anything except its own two tables (see logic/chat_store.py).
+Model tools are read-only. The tracker stores conversations and accounts for provider calls separately.
 """
 from typing import Annotated, Literal
 
@@ -57,12 +57,16 @@ def status(conn=Conn):
     """Which providers are configured (name, model and host: never a key), whether the chat can be used, exactly
     which setting is missing when it cannot, and which provider answered last."""
     chat_store.ensure(conn)
-    return {**chat.status(), "last": chat_store.last_answer(conn)}
+    state = chat.status()
+    budget = chat.provider_budget(conn)
+    if state["configured"] and not budget["allowed"]:
+        state.update(configured=False, missing=budget["why"], fix="Check the chat budget and operator settings.")
+    return {**state, "budget": budget, "last": chat_store.last_answer(conn)}
 
 
 @router.post("")
 def ask(body: ChatAsk, request: Request, conn=Conn):
-    """One question in, one reply out, with the look-ups it made and the provider that answered. Nothing is
+    """One question in, one reply out, with the look-ups it made and the provider that answered. No conversation is
     kept when no provider answers (503 when none is configured, 502 when all of them failed)."""
     chat_store.ensure(conn)
     if body.messages is not None:

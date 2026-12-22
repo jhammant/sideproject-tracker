@@ -44,15 +44,15 @@ import math
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import ConfigDict, Field, StringConstraints, model_validator
 
 from .. import access, config, db
-from ..logic import radar, radar_briefs, radar_import, radar_tests
+from ..logic import agent, notify, radar, radar_briefs, radar_import, radar_tests
 from ..logic.util import parse_day
 from . import schemas
-from .common import Conn
+from .common import Conn, authorize_project_id
 
 router = APIRouter(prefix="/api/demand")
 COLLECT_COOLDOWN_MINUTES = 15        # "Collect now" again within this is refused: a modest rate for each service
@@ -377,27 +377,55 @@ def test_one(test_id: int, conn=Conn):
     return radar_tests.test_out(conn, test_or_404(conn, test_id))
 
 
+def proposal_project(conn, test: dict) -> dict | None:
+    if access.actor.get() != "gaffer":
+        return None
+    project = db.row(conn, "SELECT * FROM projects WHERE id=?", (test["project_id"],))
+    if not project:
+        raise HTTPException(403, "this test has no project for the agent to work on")
+    return project if project["agent_mode"] == "propose" else None
+
+
+def proposed(conn, response: Response, background: BackgroundTasks, answer: dict, created: bool) -> dict:
+    """202, with one Discord line when this is a new proposal (a retry of a pending one says nothing)."""
+    response.status_code = 202
+    if created:
+        background.add_task(notify.post, notify.approval_text(agent.action(conn, answer["action_id"])))
+    return answer
+
+
 @router.patch("/tests/{test_id}")
-def test_change(test_id: int, body: TestChange, request: Request, conn=Conn):
+def test_change(test_id: int, body: TestChange, request: Request, response: Response, background: BackgroundTasks,
+                conn=Conn):
     """`page_url` and `started_on` when the page is live (starts the clock). The bar, the price and the length are
     the owner's: 403 unless they come from the console's own page."""
+    conn.execute("BEGIN IMMEDIATE")
     found = test_or_404(conn, test_id)
     values = body.model_dump(exclude_unset=True)
     nulls = [k for k, v in values.items() if v is None and k != "price_gbp"]
     if nulls:
         raise HTTPException(422, f"{', '.join(nulls)}: cannot be null")
+    if project := proposal_project(conn, found):
+        return proposed(conn, response, background, *radar_tests.propose_start(conn, found, project, values))
+    authorize_project_id(conn, found["project_id"])
     return radar_tests.change(conn, found, values, console(request))
 
 
 @router.post("/tests/{test_id}/review", status_code=201)
-def test_review(test_id: int, body: TestReview, request: Request, conn=Conn):
+def test_review(test_id: int, body: TestReview, request: Request, response: Response, background: BackgroundTasks,
+                conn=Conn):
     """Day 7 (on or after ends_on): visits, sign-ups, pre-orders (the tracker's measured figures for any left out),
     what was spent and the verdict. build needs the bar met (409 otherwise), and from the sign-up rate alone at least
     MIN_VISITS visitors until the test has been extended twice; kill closes the opportunity for good unless the owner
-    reopens it; extend runs it another `days`. `author` 'owner' counts only from the console (anyone else is 'api')."""
+    reopens it; extend runs it another `days`. Gaffer's reviews in propose mode return 202 pending approval."""
+    conn.execute("BEGIN IMMEDIATE")
     found = test_or_404(conn, test_id)
     check_run(conn, body.run_id)
-    return radar_tests.review(conn, found, {**body.model_dump(), "author": who(request, body.author)})
+    values = {**body.model_dump(), "author": who(request, body.author)}
+    if project := proposal_project(conn, found):
+        return proposed(conn, response, background, *radar_tests.propose_review(conn, found, project, values))
+    authorize_project_id(conn, found["project_id"])
+    return radar_tests.review(conn, found, values)
 
 
 @router.post("/tests/{test_id}/plan", status_code=201)

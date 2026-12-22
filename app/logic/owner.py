@@ -26,6 +26,7 @@
 """
 import difflib
 import importlib
+import math
 import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -270,7 +271,12 @@ def budget(conn: sqlite3.Connection, project_id: int, stage: int, today: str | N
     held = round(held, 6)
     remaining = round(max(0.0, weekly - spent - held), 6)
     allowed = remaining > 0
-    if allowed:
+    if not math.isfinite(spent) or not math.isfinite(held):
+        why = "recorded owner charges or reservations overflowed"
+        spent = spent if math.isfinite(spent) else None
+        held = held if math.isfinite(held) else None
+        remaining, allowed = 0.0, False
+    elif allowed:
         why = ""
     elif spent >= weekly:
         why = f"this week's owner budget of ${weekly:,.2f} (stage {stage}) is spent (${spent:,.2f} since {since})"
@@ -285,14 +291,16 @@ def budget(conn: sqlite3.Connection, project_id: int, stage: int, today: str | N
 
 def check_run(conn: sqlite3.Connection, project: dict, today: str | None = None) -> None:
     """May an owner's run start for this project? Raises Refused (403 or 409) with the reason when it may not."""
-    if project["agent_mode"] == "off":
-        raise Refused(403, "the agent is switched off for this project (agent_mode is 'off')")
+    if why := agent_logic.owner_run_refusal(conn, project):
+        raise Refused(403, why)
     owner = settings(conn, project["id"])
     if not owner["owner_enabled"]:
         raise Refused(409, f"{project['name']} has no owner: {config.OWNER_REF} gives it one on its project page "
                            f"(PATCH /api/projects/{project['slug']}/owner with owner_enabled true, then their approval)")
     spend = budget(conn, project["id"], owner["stage"], today)
     if not spend["allowed"]:
+        if spend["spent_week_usd"] is None or spend["held_usd"] is None:
+            raise Refused(409, spend["why"])
         then = "It resets on Monday" if spend["spent_week_usd"] >= spend["weekly_usd"] else "Try again when it has finished"
         raise Refused(409, f"no run started for {project['name']}: {spend['why']}. {then}")
 
@@ -305,11 +313,13 @@ def last_runs(conn: sqlite3.Connection) -> dict:
 
 
 def due(owner: dict, project: dict, last_run_at: str | None, spend: dict, today: str,
-        live_trial: bool = False) -> tuple[bool, str]:
+        live_trial: bool = False, in_scope: bool = True) -> tuple[bool, str]:
     """Is a run owed? Daily (or with a spend trial live, whatever the cadence): none yet today. Weekly: none yet
-    this week (from Monday). And the owner budget must have room."""
+    this week (from Monday). And the project must be in the agent's scope, and the owner budget must have room."""
     if project["agent_mode"] == "off":
         return False, "the agent is switched off for this project"
+    if not in_scope:
+        return False, "outside the agent's scope: it only works on projects that earn"
     if project["status"] not in WORKABLE:
         return False, f"the project is {'archived' if project['status'] == 'retired' else project['status']}"
     if not spend["allowed"]:
@@ -367,7 +377,7 @@ def settings_out(conn: sqlite3.Connection, project: dict, today: str | None = No
     spend = budget(conn, project["id"], owner["stage"], today)
     last = last_runs(conn).get(project["id"])
     trial = project["id"] in live_trials(conn)
-    owed, why_not = due(owner, project, last, spend, today, trial)
+    owed, why_not = due(owner, project, last, spend, today, trial, agent_logic.in_scope(conn, project))
     waiting = pending(conn, project["id"])
     out = {k: v for k, v in owner.items() if k != "project_id"}
     out.update(
@@ -404,7 +414,8 @@ def owners(conn: sqlite3.Connection, today: str | None = None) -> list[dict]:
     for r in sorted(found, key=importance):
         spend = budget(conn, r["project_id"], r["stage"], today)
         trial = r["project_id"] in trials
-        owed, why_not = due(r, r, last.get(r["project_id"]), spend, today, trial)
+        in_scope = agent_logic.in_scope(conn, {"id": r["project_id"], "revenue_model": r["revenue_model"]})
+        owed, why_not = due(r, r, last.get(r["project_id"]), spend, today, trial, in_scope)
         out.append({"slug": r["slug"], "name": r["name"], "agent_name": identity.for_site(r["name"]),
                     "stage": r["stage"],
                     "stage_source": "pinned" if r["stage_pinned"] else "auto", "level": r["level"],

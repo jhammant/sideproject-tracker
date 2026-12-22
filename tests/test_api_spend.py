@@ -1252,3 +1252,16 @@ def test_errors(client, path, method, body, code):
     response = getattr(client, method)(path, **({"json": body} if body is not None else {}))
 
     assert response.status_code == code, response.text
+
+
+def test_invalid_collector_revenue_cannot_raise_spending_headroom(client):
+    spending_allowed(client, launch=200, drawdown=50)
+    backdate_envelope(client, 10)
+    revenue_on(client, 3, 30)
+    revenue_on(client, 2, 1e308)
+    revenue_on(client, 1, 1e308)
+
+    page = client.get("/api/projects/pailpal/spend").json()
+
+    assert page["revenue_since_gbp"] == 30
+    assert page["headroom"]["terms"]["max_drawdown"] == 80

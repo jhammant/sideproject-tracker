@@ -1,6 +1,6 @@
 // #/revenue  The monthly target, the total, and where the money comes from: by site, family and source.
 import { h, join } from '../dom.js';
-import { num, money, pct, day, plural, change, NONE } from '../format.js';
+import { num, money, pennies, pct, day, plural, change, NONE } from '../format.js';
 import { chart } from '../charts.js';
 import { pageHead, block, progress, statusChip, projectLink, empty, button, formDialog, toast } from '../ui.js';
 import { api } from '../api.js';
@@ -136,12 +136,12 @@ function familiesBlock(data) {
 
 function sourcesBlock(data) {
   const sources = data.sources || [];
-  const loose = data.unattributed || [];
+  const loose = pennies(data.unattributed || [], data.unattributed_gbp);
   const other = Object.entries(data.other_currencies || {});
   if (!sources.length && !loose.length && !other.length) return null;
   return block('By source', { note: 'Last 30 days, as each feed reported it.' },
     sources.length ? h('ul', { class: 'plain-list' }, sources.map((s) => h('li', null, h('span', { class: 'num' }, money(s.gbp)), ' ', s.source))) : null,
-    loose.length ? h('p', null, h('strong', `${money(loose.reduce((n, l) => n + l.gbp, 0))} is on no site: `), loose.map((l) => `${l.label} ${money(l.gbp)}`).join(', '), '. ', h('a', { href: '#/sources' }, 'Put it on a project')) : null,
+    loose.length ? h('p', null, h('strong', `${money(data.unattributed_gbp)} is on no site: `), loose.map((l) => `${l.label} ${money(l.gbp)}`).join(', '), '. ', h('a', { href: '#/sources' }, 'Put it on a project')) : null,
     other.length ? h('p', { class: 'muted' }, 'Taken in other currencies and not counted above: ', other.map(([cur, amount]) => `${num(amount)} ${cur.toUpperCase()}`).join(', '), '.') : null);
 }
 

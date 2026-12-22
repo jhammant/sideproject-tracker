@@ -103,7 +103,8 @@ def agent_line(card: dict | None) -> str | None:
     done = next((w for w in card["weeks"] if w["complete"]), None)
     if not done:
         return None
-    cost = "cost unknown" if done.get("unpriced_runs") else f"${done['agent_cost_usd']:,.2f}"
+    unknown = done.get("unpriced_runs") or done["agent_cost_usd"] is None
+    cost = "cost unknown" if unknown else f"${done['agent_cost_usd']:,.2f}"
     line = (f"Agent last week: {cost} over {done['agent_runs']} runs, "
             f"{done['shipped']} changes shipped, {done['proposed']} proposed")
     stuck = card["stuck"]["proposals_open"] + card["stuck"]["your_tasks_now"]

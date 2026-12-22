@@ -1,6 +1,6 @@
 // #/sources  Where the numbers come from: each collector's last run, and what is not connected yet.
 import { h } from '../dom.js';
-import { num, money, ago, time, plural } from '../format.js';
+import { num, money, pennies, ago, time, plural } from '../format.js';
 import { api } from '../api.js';
 import { projects as loadProjects, projectOptions } from '../store.js';
 import { pageHead, block, empty, chip, toast, notice, copyButton, select, attempt } from '../ui.js';
@@ -70,7 +70,8 @@ export async function render(ctx) {
   // Money the pulse collector read but could not put on a project.
   const rev = data.revenue;
   const mapped = (rev && rev.map) || {};
-  const loose = rev ? rev.unattributed.filter((u) => u.gbp || mapped[u.label]) : [];
+  const amounts = rev ? pennies(rev.unattributed, rev.unattributed_gbp) : [];
+  const loose = rev ? rev.unattributed.filter((u) => amounts.includes(u) || mapped[u.label]) : [];
   const other = rev ? Object.entries(rev.other_currencies || {}) : [];
   const mapTo = (label) => select([['', 'No project'], ...projectOptions(projects)], mapped[label] || '', {
     'aria-label': `Project that ${label} belongs to`, class: 'select-small', dataset: { fk: `map-${label}` },
@@ -79,7 +80,7 @@ export async function render(ctx) {
     },
   });
   const revenue = rev && (loose.length || other.length || Object.keys(mapped).length) ? block('Revenue not on a project',
-    { note: `Last ${rev.days} days: ${money(rev.unattributed_gbp)} of ${money(rev.total_gbp)} could not be placed, so it is missing from every project's revenue and from the portfolio total.` },
+    { note: `Last ${rev.days} days: ${money(rev.unattributed_gbp)} of ${money(rev.total_gbp)} could not be placed, so it is included in the portfolio total but missing from every project's revenue.` },
     loose.length ? h('div', { class: 'scroll-x' }, h('table', { class: 'table table-stack' },
       h('thead', h('tr', h('th', { scope: 'col' }, 'Where it came from'), h('th', { class: 'num', scope: 'col' }, 'Amount'), h('th', { class: 'num', scope: 'col' }, 'Days'), h('th', { scope: 'col' }, 'Count it under'))),
       h('tbody', loose.map((u) => h('tr', null,

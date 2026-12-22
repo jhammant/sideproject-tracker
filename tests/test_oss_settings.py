@@ -32,7 +32,7 @@ def test_a_request_needs_the_token_as_bearer_or_basic_password(header, expected,
 
 
 def test_without_a_token_loopback_is_open(tmp_path):
-    with TestClient(make_app(tmp_path)) as client:
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1:8765") as client:
         assert client.get("/api/overview").status_code == 200
 
 
@@ -41,7 +41,7 @@ def test_the_app_asks_for_the_token_including_on_health(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ACCESS_TOKEN", "right")
 
     # Act
-    with TestClient(make_app(tmp_path)) as client:
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1:8765") as client:
         health = client.get("/health")
         refused = client.get("/api/overview")
         console = client.get("/")
@@ -52,6 +52,14 @@ def test_the_app_asks_for_the_token_including_on_health(tmp_path, monkeypatch):
     assert refused.status_code == 401 and console.status_code == 401
     assert console.headers["www-authenticate"].startswith("Basic ")
     assert allowed.status_code == 200
+
+
+def test_example_environment_documents_search_console_and_the_private_address_override():
+    example = (ROOT / ".env.example").read_text()
+
+    for name in ("GSC_SERVICE_ACCOUNT_JSON", "GSC_SERVICE_ACCOUNT_FILE", "SP_ALLOW_PRIVATE_HOSTS"):
+        assert f"# {name}=" in example
+    assert "base64" in example and "private/loopback" in example
 
 
 def test_the_example_catalogues_load_and_a_missing_one_is_empty(tmp_path):
@@ -87,3 +95,20 @@ def test_the_dotenv_reader_never_overrides_the_environment(tmp_path, monkeypatch
     assert (os.environ["SP_TEST_A"], os.environ["SP_TEST_B"], os.environ["SP_TEST_C"]) == ("from file", "b", "from env")
     for name in ("SP_TEST_A", "SP_TEST_B"):
         monkeypatch.delenv(name)
+
+
+def test_collector_examples_are_safe_to_uncomment(tmp_path, monkeypatch):
+    example = (ROOT / ".env.example").read_text().splitlines()
+    names = ("GSC_SERVICE_ACCOUNT_FILE", "GSC_SERVICE_ACCOUNT_JSON", "SP_ALLOW_PRIVATE_HOSTS")
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+    lines = [next(line[2:] for line in example if line.startswith(f"# {name}=")) for name in names]
+    path = tmp_path / ".env"
+    path.write_text("\n".join(lines).replace("HOSTS=0", "HOSTS=1"))
+
+    config._load_dotenv(path)
+
+    assert config.env("GSC_SERVICE_ACCOUNT_FILE") == "./data/gsc-service-account.json"
+    assert "data/" in (ROOT / ".gitignore").read_text().splitlines()
+    assert config.env("GSC_SERVICE_ACCOUNT_JSON") == ""
+    assert config.env("SP_ALLOW_PRIVATE_HOSTS") == "1"

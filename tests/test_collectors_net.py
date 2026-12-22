@@ -7,7 +7,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent / "fixtures"))
 
 import httpx  # noqa: E402
 import pytest  # noqa: E402
-from collectors_support import html, no_network, redirect, serve  # noqa: E402,F401
+from collectors_support import REAL_CERT_EXPIRES_AT, html, no_network, redirect, serve  # noqa: E402,F401
 
 from app import config  # noqa: E402
 from app.collectors import net  # noqa: E402
@@ -57,6 +57,77 @@ def test_fetch_follows_redirects_and_reports_where_it_ended():
     assert r.body == b"<html>hi</html>"
     assert r.ms is not None and r.error == ""
     assert site.requests[0].headers["user-agent"] == config.USER_AGENT
+
+
+def test_fetch_pins_every_hop_to_the_address_it_validated():
+    answers = {"example.com": iter([["93.184.216.34"], ["127.0.0.1"]]),
+               "www.example.com": iter([["93.184.216.35"], ["127.0.0.1"]])}
+    lookups, connected = [], []
+
+    def resolve(host):
+        lookups.append(host)
+        return next(answers[host])
+
+    def handler(request):
+        pinned = request.extensions.get("pinned_address")
+        connected.append(pinned or net.addresses(request.url.host)[0])
+        if request.url.host == "example.com":
+            return httpx.Response(302, headers={"location": "https://www.example.com/home"})
+        return httpx.Response(200, text="ok")
+
+    net.set_resolver(resolve)
+    net.set_transport(httpx.MockTransport(handler))
+    try:
+        with net.client() as http:
+            got = net.fetch(http, "https://example.com/")
+    finally:
+        net.set_resolver(None)
+
+    assert got.ok and got.redirects == 1
+    assert connected == ["93.184.216.34", "93.184.216.35"]
+    assert lookups == ["example.com", "www.example.com"]
+
+
+def test_collector_transport_dependencies_are_pinned_to_the_tested_pair():
+    requirements = pathlib.Path(__file__).resolve().parents[1] / "requirements.txt"
+
+    pins = requirements.read_text().splitlines()
+
+    assert "httpx==0.28.1" in pins
+    assert "httpcore==1.0.9" in pins
+
+
+def test_real_transport_connects_to_the_pin_without_changing_the_request_host(monkeypatch):
+    connected = []
+
+    def connect(address, *args, **kwargs):
+        connected.append(address)
+        raise OSError("stop before any network traffic")
+
+    monkeypatch.setattr(net.socket, "create_connection", connect)
+    request = httpx.Request("GET", "https://example.com/", extensions={"pinned_address": "93.184.216.34"})
+
+    with net._PinnedTransport(httpx.Limits()) as transport:
+        with pytest.raises(httpx.ConnectError):
+            transport.handle_request(request)
+
+    assert connected == [("93.184.216.34", 443)]
+    assert request.url.host == "example.com" and request.headers["Host"] == "example.com"
+
+
+def test_a_failed_validation_lookup_never_falls_through_to_another_resolver(monkeypatch):
+    attempted = []
+    net.set_transport(None)
+    net.set_resolver(lambda host: (_ for _ in ()).throw(OSError("not resolved")))
+    monkeypatch.setattr(net._PinnedTransport, "handle_request", lambda self, request: attempted.append(request))
+    try:
+        with net.client() as http:
+            got = net.fetch(http, "https://gone.example.com/")
+    finally:
+        net.set_resolver(None)
+
+    assert got.error == "connect: name resolution failed"
+    assert attempted == []
 
 
 @pytest.mark.parametrize("target", [
@@ -167,3 +238,21 @@ def test_text_uses_the_declared_charset_and_survives_a_bogus_one():
 
     assert latin.text() == "café"
     assert bogus.text() == "café"
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_certificate_lookup_failure_never_connects_by_hostname(monkeypatch, empty):
+    attempts = []
+
+    def resolve(host):
+        if empty:
+            return []
+        raise OSError("lookup failed")
+
+    monkeypatch.setattr(net, "_resolver", resolve)
+    monkeypatch.setattr(net.socket, "create_connection", lambda *args, **kwargs: attempts.append(args))
+
+    expires = REAL_CERT_EXPIRES_AT("gone.example.com")
+
+    assert expires is None
+    assert attempts == []

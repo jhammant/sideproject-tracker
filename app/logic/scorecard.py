@@ -3,12 +3,13 @@
 Nothing here is an opinion: every figure is a sum over rows that already exist. Weeks run Monday to Sunday
 (UTC), newest first; the current week is marked as unfinished and is never compared.
 """
+import math
 import sqlite3
 from datetime import date, timedelta
 
 from .. import db
 from . import agent as agent_logic, revenue as revenue_logic
-from .util import pct_change, shift
+from .util import pct_change, shift, sum_numbers
 
 WEEKS = 8
 SHIPPING_KINDS = ("code", "seo", "content", "monetise", "launch", "submit")     # actions that change something public
@@ -32,7 +33,7 @@ def scorecard(conn: sqlite3.Connection, today: str | None = None, weeks: int = W
     for day, amount in money.items():
         row = rows.get(week_of(day))
         if row:
-            row["revenue_gbp"] = round((row["revenue_gbp"] or 0.0) + amount, 2)
+            row["revenue_gbp"] = (row["revenue_gbp"] or 0.0) + amount
             row["days_counted"] += 1
     for r in db.rows(conn, f"SELECT started_at, cost_usd, {agent_logic.UNKNOWN_CALL} AS cost_unknown "
                            "FROM agent_runs r WHERE started_at >= ? AND skipped=0", (first,)):
@@ -41,7 +42,7 @@ def scorecard(conn: sqlite3.Connection, today: str | None = None, weeks: int = W
             row["agent_runs"] += 1
             if r["cost_usd"] is None or r["cost_unknown"]:
                 row["unpriced_runs"] += 1
-            row["agent_cost_usd"] = round(row["agent_cost_usd"] + (r["cost_usd"] or 0.0), 2)
+            row["agent_cost_usd"] += r["cost_usd"] or 0.0
     for a in db.rows(conn, "SELECT kind, status, author, risk, created_at, decided_at, done_at FROM actions "
                            "WHERE created_at >= ? OR done_at >= ? OR decided_at >= ?", (first, first, first)):
         made = rows.get(week_of(a["created_at"]))
@@ -64,6 +65,13 @@ def scorecard(conn: sqlite3.Connection, today: str | None = None, weeks: int = W
             row["experiments_read"][e["verdict"]] += 1
 
     ordered = [rows[s] for s in starts]
+    # Sum before replacing overflowed weeks with null. Dropping them would understate the period cost.
+    spent = sum_numbers(row["agent_cost_usd"] for row in ordered)
+    for row in ordered:
+        cost = row["agent_cost_usd"]
+        row["agent_cost_usd"] = round(cost, 2) if math.isfinite(cost) else None
+        if row["revenue_gbp"] is not None:
+            row["revenue_gbp"] = round(row["revenue_gbp"], 2)
     for n, row in enumerate(ordered):
         before = ordered[n + 1] if n + 1 < len(ordered) else None
         comparable = (row["complete"] and before is not None and row["days_counted"] == 7
@@ -80,13 +88,12 @@ def scorecard(conn: sqlite3.Connection, today: str | None = None, weeks: int = W
     running = db.row(conn, "SELECT COUNT(*) AS n FROM experiments WHERE status = 'running'")["n"]
     read = db.row(conn, "SELECT SUM(verdict = 'win') AS wins, SUM(verdict = 'loss') AS losses, "
                         "SUM(verdict = 'inconclusive') AS unclear FROM experiments WHERE status = 'done'")
-    spent = round(sum(r["agent_cost_usd"] for r in ordered), 2)
     shipped = sum(r["shipped"] for r in ordered)
     head = revenue_logic.headline(conn, today)
     return {
         "today": today, "weeks": ordered,
         "revenue": {k: head[k] for k in ("target_gbp", "last_30d", "previous_30d", "pct_of_target", "not_connected", "failing")},
-        "agent": {"cost_usd": spent, "shipped": shipped, "weeks": len(ordered),
+        "agent": {"cost_usd": round(spent, 2) if spent is not None else None, "shipped": shipped, "weeks": len(ordered),
                   "budget": agent_logic.budget(conn, today), "focus": agent_logic.focus(conn)},
         "stuck": {"approvals_waiting": waiting_on_owner["n"], "approvals_oldest": waiting_on_owner["oldest"],
                   "proposals_open": proposals["n"], "proposals_oldest": proposals["oldest"],
