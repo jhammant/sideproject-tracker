@@ -278,10 +278,20 @@ def history(conn: sqlite3.Connection, item_ids: list[int]) -> dict:
     return out
 
 
+def is_open(item: dict) -> bool:
+    return status(item) in OPEN or needs_review(item)
+
+
+def unfinished_trial(conn: sqlite3.Connection, project_id: int) -> bool:
+    """Has the site a trial the owner approved that is not over: to be set up, running, paused, stopping, or ran and
+    not reviewed? It keeps the site in the agent's scope (logic/agent.py, `in_scope`)."""
+    return any(found["approved_gbp"] is not None and is_open(found) for found in items(conn, project_id))
+
+
 def open_trial(conn: sqlite3.Connection, project_id: int, exclude: int | None = None) -> dict | None:
     """The site's trial that is still open: waiting for the owner, running, paused, stopping, or ran and not reviewed."""
     for found in items(conn, project_id):
-        if found["id"] != exclude and (status(found) in OPEN or needs_review(found)):
+        if found["id"] != exclude and is_open(found):
             return found
     return None
 

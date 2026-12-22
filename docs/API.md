@@ -27,7 +27,9 @@ running instance: every response below was copied from one (a small demo databas
   A panel that supports a spend proposal (`decision:` or `spend:`) is also accepted in `propose` mode.
   Approving a spend trial covers running it, so in `propose` mode the agent may record its actuals and readings, log
   changes within the approval, stop it, review it and score its panel. It may also stop (withdraw) a proposal that
-  still waits. Projects that are `off` or out of scope refuse all of these.
+  still waits. Projects that are `off` or out of scope refuse all of these, but a project with a trial the operator
+  approved stays in scope until that trial is reviewed (or stopped before it ran), and the panel of an approved trial
+  can still be scored after that.
   Reassignment checks both projects. Mac sync skips individual protected matches. Planning deletes,
   chat and manual demand collection are operator-only. Chat and both manual demand routes require
   authentication even on loopback. Scheduled demand drafting uses the same provider budget. Gaffer may add to a recorded run cost. Only the operator can correct it downward. Actions record the creating credential as `actor` (`owner` or `gaffer`).
@@ -161,7 +163,7 @@ The agent catalogue excludes operator tools and calling a hidden name directly r
 | POST | `/api/agent/runs/{run_id}/calls` | Reserve a model call estimate against the remaining weekly, per-run and owner budgets. |
 | GET | `/api/agent/runs/{run_id}/calls` | Inspect calls, their estimates and settlements. |
 | PATCH | `/api/agent/calls/{call_id}` | Reconcile once with `cost_usd` (0 to 100,000, matching the run cost range, or null for unknown cost). |
-| POST | `/api/agent/scope` | `{"focus": "earning"}`: the agent sees and changes only projects that earn; `"all"`: every project |
+| POST | `/api/agent/scope` | `{"focus": "earning"}`: the agent sees and changes only projects that earn (and finishes trials already approved elsewhere); `"all"`: every project |
 | GET | `/api/agent/state` | Is the agent paused, and what its runner last reported; `name` is the agent's name, Gaffer |
 | POST | `/api/agent/state` | Pause or resume the agent (`{"paused": true}`); while paused, starting a run is a 409 |
 | POST | `/api/agent/runner` | The runner reports its `schedule`, `model` and `limits`; it cannot change the switch |
@@ -3589,8 +3591,8 @@ account can sell for several projects; the daily stats files split such an accou
 - `unattributed`: money that is on no project. From a split account that is `stripe:<ACCOUNT>:unattributed`
   (payments Stripe has no product for), and `stripe:<ACCOUNT>:<slug>` when the daily stats files name a project
   this app does not have. Either can be put on a project with `POST /api/sources/revenue-map`.
-- `paid.last_30d` is every Stripe pound, on a project or not, net of refunds, and `paid.ads_last_30d` is the rest
-  of the total.
+- `paid.last_30d` is every Stripe pound, on a project or not, net of refunds, plus what was typed in by hand on
+  products a customer pays for, and `paid.ads_last_30d` is the rest of the total.
 - `projects[].share_pct` is worked out from the unrounded amounts. It is `null` when the total rounds to £0.00.
 - `recurring`: monthly recurring revenue on the newest day that carried it, or `null` before Stripe is connected.
   `gbp`, `day`, `subscriptions` and `accounts` are always there. A split account adds `projects` (slug -> pounds
@@ -4362,7 +4364,8 @@ A £25 trial for it goes through the spend path (`POST /api/projects/{idea slug}
 idea project is `propose`, so the trial waits for the owner's approval and is never approved under their delegated limits.
 The test shows that trial's status, and says so when it waits because the portfolio has no room. While a test the owner
 started is open (`building` or `running`) its idea project is in Gaffer's scope even when the scope is `earning`,
-so the trial can be proposed before the owner chooses a revenue model.
+so the trial can be proposed before the owner chooses a revenue model. A trial they approved keeps it in scope after
+the test closes, until the trial is reviewed.
 
 `POST /api/demand/tests/{id}/review` on or after `ends_on`:
 

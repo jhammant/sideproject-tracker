@@ -3,13 +3,14 @@ what happened, and each engine's track record. Written by the runner (agent/pane
 page and the approval card."""
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import ConfigDict, Field, StringConstraints
 
 from .. import db
 from ..logic import panels
 from . import schemas
 from .common import Conn, project_or_404
+from .spend import settled
 
 router = APIRouter(prefix="/api")
 
@@ -88,8 +89,9 @@ def one(panel_id: int, conn=Conn):
 
 
 @router.post("/panels/{panel_id}/score")
-def score(panel_id: int, body: Score, conn=Conn):
+def score(panel_id: int, body: Score, background: BackgroundTasks, conn=Conn):
     """What happened, per line: each view's error on each line with an actual (lines without one are skipped)."""
     panel_or_404(conn, panel_id)
     check_run(conn, body.run_id)
+    settled(conn, background)                      # an approval of its trial since the last look counts
     return panels.score(conn, panel_id, body.actuals, body.evidence or body.note)

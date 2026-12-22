@@ -510,6 +510,7 @@ def test_the_weekly_message_says_cost_unknown_when_last_weeks_charges_overflowed
 @pytest.mark.parametrize("amounts, expected", [
     ({"pailpal": 0.006, "minigame": 0.006}, {"pailpal": 50.0, "minigame": 50.0}),
     ({"pailpal": 0.1, "minigame": 0.2, "third": -0.3}, {"pailpal": None, "minigame": None, "third": None}),
+    ({"pailpal": 0.004, "minigame": 0.006}, {"pailpal": 40.0, "minigame": 60.0}),
 ])
 def test_shares_come_from_the_unrounded_amounts_and_only_when_there_is_a_total_to_share(client, amounts, expected):
     client.post("/api/projects", json={"name": "Third", "slug": "third", "status": "live"}).raise_for_status()
@@ -539,3 +540,27 @@ def test_payments_and_refunds_on_no_project_are_never_shown_as_ad_money(client, 
 
     assert page["last_30d"] == on_product + on_no_project + ads
     assert (page["paid"]["last_30d"], page["paid"]["ads_last_30d"]) == (paid, ads)
+
+
+@pytest.mark.parametrize("stripe, attributed, on_no_project, ads, expected", [
+    (30, 0, 30, 0, (80, 80, 0)),                     # typed on the product, and a payment on no project
+    (-10, 0, -10, 0, (40, 40, 0)),
+    (30, 7, 30, 7, (87, 80, 7)),
+    (30, 30, 0, 0, (50, 50, 0)),                     # the typed figure replaced the payment the feed had there
+    (30, 37, 0, 7, (57, 50, 7)),
+])
+def test_money_typed_in_by_hand_and_payments_on_no_project_are_both_paid(
+        client, stripe, attributed, on_no_project, ads, expected):
+    client.post("/api/projects", json={"name": "Seller", "slug": "seller", "status": "live",
+                                       "revenue_model": "subscriptions"}).raise_for_status()
+    put_revenue(client, "seller", {1: 50}, source="manual")
+    put_revenue(client, "pailpal", {1: ads})
+    entry = {"input_count": 3, "attributed_gbp": attributed, "unattributed_gbp": on_no_project,
+             "unattributed": {"stripe:SHARED:unattributed": on_no_project} if on_no_project else {},
+             "sources": {"stripe:SHARED": stripe, "adsense": ads}}
+    sql(client, "INSERT INTO settings(key, value) VALUES('pulse_revenue', ?)",
+        (json.dumps({shift(db.today(), -1): entry}),))
+
+    page = client.get("/api/revenue").json()
+
+    assert (page["last_30d"], page["paid"]["last_30d"], page["paid"]["ads_last_30d"]) == expected

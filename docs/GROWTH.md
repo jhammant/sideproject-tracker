@@ -332,7 +332,10 @@ the tracker counts its visitors and `signup` events. Once the test is `running`,
 spend path on the idea project (`POST /api/projects/{slug}/spend` with the business case). Because the idea project
 only proposes, the trial waits for the owner's approval and is never approved under their limits; when the portfolio has no
 room it says so. The idea project has no revenue model yet (that is the owner's to choose), so while a test the owner started is
-open it counts as in scope even when the Gaffer page's scope is "earning"; once the test is closed it does not.
+open it counts as in scope even when the Gaffer page's scope is "earning". Once the test is closed it does not, unless
+a trial the owner approved there is unfinished: then the project stays in scope until that trial is reviewed, so keep
+reading it, stop it when its stop rule says so and file its review. (The same holds for any project whose approved
+trial outlasts its place in the scope.) Its panel can still be scored after the review.
 
 On or after `ends_on`, file the review (`POST /api/demand/tests/{id}/review`) from the test's `measured` figures
 (`GET /api/demand/tests`): visits and sign-ups over the test's days, pre-orders only where the owner set a price, what was

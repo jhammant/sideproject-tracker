@@ -271,15 +271,17 @@ def store(conn: sqlite3.Connection, body: dict) -> dict:
     return panel(conn, panel_id)
 
 
-def check_panel_write(conn: sqlite3.Connection, found: dict, *, proposal: bool = False) -> None:
+def check_panel_write(conn: sqlite3.Connection, found: dict, *, proposal: bool = False,
+                      any_scope: bool = False) -> None:
     subjects = [found["subject"]] + ([f"spend:{found['item_id']}"] if found["item_id"] else [])
     for project in (db.row(conn, "SELECT * FROM projects WHERE id = ?", (found["project_id"],)),
                     *(subject_project(conn, subject) for subject in subjects)):
-        agent.check_write(conn, project, proposal=proposal)
+        agent.check_write(conn, project, proposal=proposal, any_scope=any_scope)
 
 
 def behind_approved_trial(conn: sqlite3.Connection, found: dict) -> bool:
-    """Does a trial the operator approved rest on this panel? Scoring it is then part of that trial's review."""
+    """Does a trial the operator approved rest on this panel? Scoring it is then part of that trial's review, and it
+    comes after the review, when the project may have left the agent's scope."""
     return db.row(conn, "SELECT id FROM spend_items WHERE (panel_id = ? OR id = ?) AND approved_gbp IS NOT NULL",
                   (found["id"], found["item_id"])) is not None
 
@@ -444,7 +446,8 @@ def score(conn: sqlite3.Connection, panel_id: int, actuals: dict, evidence: str 
     """POST /api/panels/{id}/score: what happened, per line. Merged with earlier actuals (the newest figure for a
     line wins); every view is scored again. Lines the panel does not have are listed in `unknown_lines`."""
     found = row(conn, panel_id)
-    check_panel_write(conn, found, proposal=behind_approved_trial(conn, found))
+    approved = behind_approved_trial(conn, found)
+    check_panel_write(conn, found, proposal=approved, any_scope=approved)
     combined = loaded(found["combined"], {})
     problems, known, unknown = [], {}, []
     if not isinstance(actuals, dict) or not actuals:

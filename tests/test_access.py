@@ -900,12 +900,12 @@ def test_each_new_demand_proposal_is_announced_once(tracker, monkeypatch):
 
 # ---- running an approved trial, and scope for scheduled owner runs ----
 
-def panel_and_trial(tracker, amount=20):
-    """An approved trial on PailPal that rests on a panel asked before it: (the item's path, the panel's path)."""
-    spending_allowed(tracker)
-    panel = tracker.post("/api/panels", json={"subject": "decision:pailpal", "views": [
+def panel_and_trial(tracker, amount=20, slug="pailpal"):
+    """An approved trial (on PailPal) that rests on a panel asked before it: (the item's path, the panel's path)."""
+    spending_allowed(tracker, slug=slug)
+    panel = tracker.post("/api/panels", json={"subject": f"decision:{slug}", "views": [
         {"engine": "test", "lines": {"visits": {"low": 1, "expected": 2, "high": 3}}}]}).json()
-    made = tracker.post("/api/projects/pailpal/spend", headers=GAFFER,
+    made = tracker.post(f"/api/projects/{slug}/spend", headers=GAFFER,
                         json={**AD, "amount_gbp": amount, "panel_id": panel["id"]}).json()
     tracker.post(f"/api/actions/{made['action']['id']}/approve", headers={"X-Owner-Key": KEY}).raise_for_status()
     return f"/api/spend/{made['item']['id']}", f"/api/panels/{panel['id']}"
@@ -924,9 +924,9 @@ def run_trial(tracker, item, panel):
 
 @pytest.mark.parametrize("mode, expected", [
     ("auto", [200, 201, 201, 200, 201, 200]), ("propose", [200, 201, 201, 200, 201, 200]),
-    ("off", [403] * 6), ("outside_scope", [403] * 6),
+    ("off", [403] * 6), ("outside_scope", [200, 201, 201, 200, 201, 200]),
 ])
-def test_an_approved_trial_can_be_run_to_its_review_unless_the_project_is_off_or_out_of_scope(tracker, mode, expected):
+def test_an_approved_trial_can_be_run_to_its_review_unless_the_project_is_off(tracker, mode, expected):
     item, panel = panel_and_trial(tracker)
     if mode == "outside_scope":
         tracker.patch("/api/projects/pailpal", json={"revenue_model": "none"}).raise_for_status()
@@ -959,6 +959,87 @@ def test_gaffer_runs_the_approved_trial_of_a_demand_test_project(tracker):
     assert (read.status_code, stopped.status_code) == (201, 200)
 
 
+def closing_test(tracker):
+    """A demand test on its last day, its owner on, with only earning projects in scope: (the project's slug, close)."""
+    _, trial = started_test(tracker)
+    slug = trial["project"]["slug"]
+    tracker.post("/api/agent/budget", json={"weekly_usd": 100}).raise_for_status()
+    tracker.post("/api/agent/scope", json={"focus": "earning"}).raise_for_status()
+    sql(tracker, "INSERT INTO owners(project_id, owner_enabled) SELECT id, 1 FROM projects WHERE slug = ?", (slug,))
+    sql(tracker, "UPDATE projects SET status = 'building' WHERE slug = ?", (slug,))
+
+    def close(verdict="kill"):
+        tracker.post(f"/api/demand/tests/{trial['id']}/review", json={
+            "visits": 400, "signups": 40 if verdict == "build" else 1, "verdict": verdict, "why": "Read on its last day",
+        }).raise_for_status()
+    return slug, close
+
+
+def owner_due(tracker, slug):
+    return {o["slug"]: o["due"] for o in tracker.get("/api/agent/owners").json()["owners"]}[slug]
+
+
+@pytest.mark.parametrize("verdict", ["build", "kill"])
+@pytest.mark.parametrize("stopped_by", [GAFFER, OWNER])
+def test_a_live_trial_is_finished_after_its_demand_test_closes(tracker, verdict, stopped_by):
+    # Arrange
+    slug, close = closing_test(tracker)
+    item, panel = panel_and_trial(tracker, slug=slug)
+    live = tracker.post(item + "/live", json={}).json()["action"]["id"]
+    tracker.post(f"/api/actions/{live}/approve", headers={"X-Owner-Key": KEY}).raise_for_status()
+
+    # Act
+    close(verdict)
+    due = owner_due(tracker, slug)
+    started = tracker.post("/api/agent/runs", headers=GAFFER, json={"project": slug})
+    reserved = tracker.post(f"/api/agent/runs/{started.json().get('id')}/calls", headers=GAFFER, json={
+        "engine": "claude", "model": "opus", "purpose": "owner run", "estimate_usd": 0.05})
+    sent = [tracker.post(item + path, headers=who, json=body).status_code for path, who, body in (
+        ("/actual", GAFFER, {"actual_gbp": 10, "evidence": "Ads dashboard"}),
+        ("/log", GAFFER, {"kind": "reading", "visits": 2}),
+        ("/stop", stopped_by, {"note": "stop rule hit"}),
+        ("/review", GAFFER, {"visits": 2, "verdict": "loss", "learnings": "No sales", "recommendation": "stop"}))]
+    scored = tracker.post(panel + "/score", headers=GAFFER, json={"actuals": {"visits": 2}})
+
+    # Assert: finished, and then the project is out of scope again
+    assert due is True and (started.status_code, reserved.status_code) == (201, 201)
+    assert sent == [200, 201, 200, 201] and scored.status_code == 200
+    after = tracker.post(f"/api/projects/{slug}/spend", headers=GAFFER, json={**AD, "amount_gbp": 10})
+    assert after.status_code == 403 and "outside the agent's scope" in after.json()["detail"]
+    assert owner_due(tracker, slug) is False
+
+
+def test_an_approval_not_settled_yet_keeps_the_project_of_a_closed_test_in_scope(tracker):
+    slug, close = closing_test(tracker)
+    item, _ = panel_and_trial(tracker, slug=slug)
+    close()
+    assert sql(tracker, "SELECT approved_gbp FROM spend_items") == [{"approved_gbp": None}]
+
+    read = tracker.post(item + "/log", headers=GAFFER, json={"kind": "reading", "visits": 2})
+
+    assert read.status_code == 201, read.text
+
+
+@pytest.mark.parametrize("trial", ["none", "waiting", "rejected", "stopped before it ran"])
+def test_only_an_approved_unfinished_trial_keeps_a_closed_tests_project_in_scope(tracker, trial):
+    slug, close = closing_test(tracker)
+    if trial != "none":
+        spending_allowed(tracker, slug=slug)
+        made = tracker.post(f"/api/projects/{slug}/spend", headers=GAFFER, json={**AD, "amount_gbp": 20}).json()
+        if trial != "waiting":
+            decision = "reject" if trial == "rejected" else "approve"
+            tracker.post(f"/api/actions/{made['action']['id']}/{decision}", headers={"X-Owner-Key": KEY},
+                         json={}).raise_for_status()
+        if trial == "stopped before it ran":
+            tracker.post(f"/api/spend/{made['item']['id']}/stop", json={}).raise_for_status()
+    before = owner_due(tracker, slug)
+
+    close()
+
+    assert (before, owner_due(tracker, slug)) == (True, False)
+    assert tracker.post("/api/agent/runs", headers=GAFFER, json={"project": slug}).status_code == 403
+
+
 def test_in_propose_mode_a_trial_not_yet_approved_can_only_be_withdrawn(tracker):
     spending_allowed(tracker)
     protect(tracker, "propose")
@@ -984,6 +1065,15 @@ def test_an_approval_counts_for_gaffers_first_write_before_anything_else_settles
     read = tracker.post(f"/api/spend/{made['item']['id']}/log", headers=GAFFER, json={"kind": "reading", "visits": 2})
 
     assert read.status_code == 201, read.text
+
+
+def test_an_approval_counts_when_gaffers_first_write_is_the_panels_score(tracker):
+    protect(tracker, "propose")
+    _, panel = panel_and_trial(tracker)
+
+    scored = tracker.post(panel + "/score", headers=GAFFER, json={"actuals": {"visits": 2}})
+
+    assert scored.status_code == 200, scored.text
 
 
 def owned_project(tracker):

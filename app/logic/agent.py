@@ -198,15 +198,21 @@ def focus(conn: sqlite3.Connection) -> str:
 
 
 def in_scope(conn: sqlite3.Connection, project: dict | None) -> bool:
-    """Every project when the scope is 'all'; otherwise those that earn, and an idea project while a demand radar
-    validation test that the owner started (Test this is theirs, from the console) is open: its £25 trial goes through the
-    spend path before it has a revenue model, which is the owner's to choose. The idea project is made with agent mode
-    'propose', so what Gaffer files there waits for the owner."""
+    """Every project when the scope is 'all'; otherwise those that earn, and two that need not yet:
+    - an idea project while a demand radar validation test that the owner started (Test this is theirs, from the
+      console) is open: its £25 trial goes through the spend path before it has a revenue model, which is the owner's
+      to choose. The idea project is made with agent mode 'propose', so what Gaffer files there waits for the owner;
+    - a project with a spend trial the owner approved, until that trial is reviewed (or stopped before it ran): money
+      may be going out, so it is still read, stopped and reviewed when the test closes or the scope narrows first."""
     if project is None or focus(conn) == "all" or project.get("revenue_model") in EARNING_MODELS:
         return True
-    return bool(project.get("id")) and db.row(
-        conn, """SELECT 1 AS open FROM demand_tests WHERE project_id = ? AND author = 'owner'
-                 AND status IN ('building', 'running')""", (project["id"],)) is not None
+    if not project.get("id"):
+        return False
+    if db.row(conn, """SELECT 1 AS open FROM demand_tests WHERE project_id = ? AND author = 'owner'
+                       AND status IN ('building', 'running')""", (project["id"],)):
+        return True
+    from . import spend                              # it reads this module, so it is imported when needed
+    return spend.unfinished_trial(conn, project["id"])
 
 
 def check_scope(conn: sqlite3.Connection, project: dict | None, author: str) -> None:
@@ -241,18 +247,22 @@ def can_write_id(conn: sqlite3.Connection, project_id: int | None) -> bool:
     return True
 
 
-def check_write(conn: sqlite3.Connection, project: dict | None, *, proposal: bool = False) -> None:
+def check_write(conn: sqlite3.Connection, project: dict | None, *, proposal: bool = False,
+                any_scope: bool = False) -> None:
     """Apply the current project mode and scope to every ordinary agent write."""
     if access.actor.get() == "gaffer":
-        check_agent(conn, project, proposal=proposal)
+        check_agent(conn, project, proposal=proposal, any_scope=any_scope)
 
 
-def check_agent(conn: sqlite3.Connection, project: dict | None, *, proposal: bool = False) -> None:
+def check_agent(conn: sqlite3.Connection, project: dict | None, *, proposal: bool = False,
+                any_scope: bool = False) -> None:
     """May the agent write here, whoever is asking? `proposal`: the operator still decides what the write supports,
-    or already approved it (running an approved spend trial), so a project in 'propose' mode accepts it."""
+    or already approved it (running an approved spend trial), so a project in 'propose' mode accepts it. `any_scope`:
+    the write closes work the operator approved, so it is accepted after the project has left the scope."""
     if project is None:
         return
-    check_scope(conn, project, "agent")
+    if not any_scope:
+        check_scope(conn, project, "agent")
     if project["agent_mode"] == "propose" and not proposal:
         raise Refused(403, "this project requires approval: submit a proposed action instead")
     if project["agent_mode"] == "off":

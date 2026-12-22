@@ -198,12 +198,13 @@ def item_to_manage(conn, item_id: int, run_id: int | None, background: Backgroun
                    stopping: bool = False) -> dict:
     """The item, once the caller may record on it, stop it or review it. In a project in 'propose' mode the owner's
     approval of a trial covers running it, so Gaffer may; an item they have not approved it may only stop, which
-    withdraws it. A project that is off or out of scope refuses both."""
-    agent.check_write_id(conn, item_or_404(conn, item_id)["project_id"], proposal=True)
-    check_run(conn, run_id)
-    settled(conn, background)                      # an approval given since the last look counts
+    withdraws it. A project that is off refuses both, and so does one out of scope (an approved trial keeps its project
+    in scope until it is reviewed: logic/agent.py, `in_scope`)."""
+    item_or_404(conn, item_id)
+    settled(conn, background)                      # an approval given since the last look counts, for the scope too
     found = spend.item(conn, item_id)
     agent.check_write_id(conn, found["project_id"], proposal=stopping or found["approved_gbp"] is not None)
+    check_run(conn, run_id)
     return found
 
 

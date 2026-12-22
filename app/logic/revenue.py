@@ -193,16 +193,38 @@ def paid_funnel(portfolio: dict, per_project_30d: dict, ever: set) -> list[dict]
     return rows
 
 
+def typed_and_fed(conn: sqlite3.Connection, from_payments: float, start: str, end: str) -> float:
+    """The payments feed plus what was typed in by hand on products a customer pays for. A typed figure replaces what
+    the feeds put on that project that day, so that money is in no total and comes off again, all of it: the day
+    does not say which feed it came from, and ad money must not be counted as paid."""
+    marks = ",".join("?" for _ in PAID_MODELS)
+    typed = conn.execute(f"""
+        SELECT SUM(m.value) AS value FROM project_metrics m JOIN projects p ON p.id = m.project_id
+        WHERE m.metric = 'revenue_gbp' AND m.source = 'manual' AND m.day BETWEEN ? AND ?
+          AND p.revenue_model IN ({marks}) AND m.value {PROJECT_RANGE_SQL}""",
+                         (start, end, *PAID_MODELS)).fetchone()["value"]
+    if not typed or not math.isfinite(typed):
+        return from_payments
+    stored = {r["day"]: r["value"] for r in db.rows(conn, f"""
+        SELECT day, SUM(value) AS value FROM project_metrics
+        WHERE metric = 'revenue_gbp' AND source = 'pulse' AND day BETWEEN ? AND ? AND value {PROJECT_RANGE_SQL}
+        GROUP BY day""", (start, end))}
+    replaced = sum(max(0.0, entry["attributed_gbp"] - stored.get(day, 0.0))
+                   for day, entry in pulse_days(conn).items() if start <= day <= end)
+    return from_payments + typed - replaced
+
+
 def paid_totals(conn: sqlite3.Connection, paid_models: float, refunded: float, start: str, end: str,
                 funnel: list[dict], total: float | None) -> dict:
     """Money from paying customers against money from ads. Until a payments feed is connected the first is not
     known, and it is never shown as zero pounds. `paid_models`: what the products a customer pays for took,
-    `refunded`: Stripe refunds on no project (zero or below), which that figure lacks. The larger figure wins because
-    each can miss money: Stripe what was typed in by hand, the products a payment to an ad site or to no project.
+    `refunded`: Stripe refunds on no project (zero or below), which that figure lacks. The largest figure wins because
+    each can miss money: Stripe what was typed in by hand, the products a payment to an ad site or to no project, and
+    the two together (`typed_and_fed`) what a typed figure replaced.
     The portfolio total includes unassigned ads and payments."""
     from_payments = sum(gbp for name, gbp in source_sums(conn, start, end).items() if name.startswith("stripe"))
     connected = "Stripe" not in portfolio_logic.revenue_not_connected(conn)
-    paid = round(max(from_payments, paid_models + refunded), 2)
+    paid = round(max(from_payments, paid_models + refunded, typed_and_fed(conn, from_payments, start, end)), 2)
     return {"connected": connected, "last_30d": paid if (connected or paid) else None,
             "ads_last_30d": round(total - paid, 2) if total is not None else None, "funnel": funnel}
 
@@ -293,7 +315,8 @@ def summary(conn: sqlite3.Connection, today: str | None = None) -> dict:
     rows.sort(key=lambda r: (-(r["last_30d"] or 0), not r["connected"], r["name"].lower()))
     shown_total = round(total, 2)                   # amounts that cancel out leave noise, which is no total to share
     for r in rows:
-        r["share_pct"] = round(took_30d[r["slug"]] / total * 100, 1) if shown_total and r["last_30d"] else None
+        share = round(took_30d[r["slug"]] / total * 100, 1) if shown_total else None
+        r["share_pct"] = share if share or r["last_30d"] else None      # pennies too few to show can still be a share
 
     for family in families.values():
         family.update(last_30d=round(family["last_30d"], 2), month_to_date=round(family["month_to_date"], 2))
